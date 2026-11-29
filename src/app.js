@@ -143,7 +143,7 @@ import { REFERENCE_GROUP, referenceLayerKey, isReferenceLayerKey, referenceVisib
 import { VectorTileCache, geometryVisibleAtZoom, geometryPaintedAtZoom, labelVisibleAtZoom } from './editor/render/tiles.js';
 import {styleLayoutScale}from'./editor/render/style-zoom.js';
 import { compatibleOutlines, outlinePaint } from './editor/render/shared-outline.js';
-import { sceneCoverage, sceneWindow } from './editor/render/scene-window.js';
+import { cameraSceneFits, sceneCoverage, sceneNeedsRefresh, sceneWindow } from './editor/render/scene-window.js';
 import { dragPaintSelector, dragPaintOwners, patchDragScene } from './editor/render/drag-scene.js';
 import { nearestOnPoints, intersectsBox, pointInPolygon } from './editor/geometry/line-math.js';
 import { nearestOrthogonalGuide as findOrthogonalGuide, selectOrthogonalReference } from './editor/geometry/orthogonal-guide.js';
@@ -1138,8 +1138,10 @@ let renderRequest = null;
 let cameraFramePending = false;
 let cameraPreviewFrame = null;
 let cameraSceneTask = null;
+let cameraZoomQueueStarted = null;
 let cameraIdleTimer = null;
 let paintedView = null;
+let paintedLayoutScale = null;
 let cameraScreenRect = null;
 let cameraEpoch = 0, cameraRenderer = null, cameraRequested = null, cameraWorkerFailed = false;
 const sameView = (a, b) => a && b && ['x', 'y', 'w', 'h'].every(key => a[key] === b[key]);
@@ -1176,6 +1178,8 @@ function transformPaintedView() {
   input.removeAttribute('visibility');
 }
 const sceneBuffer = () => isPlanet(project) ? 0 : osmZoom(zoomLevels.layoutScale) < 20 ? 0.35 : 0.18;
+const deferCameraDetail = () => !mobile && !planetUI?.isEditing();
+const paintedCameraCoversView = () => sceneCoverage(retainedSceneWindow, view) >= view.w * view.h * .999999;
 function editorPaintOptions() {
   const mode = railwayUI?.isActive() ? railwayUI.mode() : null;
   const railwayEditing = ['double', 'turnout', 'platform'].includes(mode);
@@ -1188,30 +1192,47 @@ function sceneKeyFor(box, frame) {
     labelDraftKey, editorPaintOptions().railwayLockMode,
     drag?.moved && drag.type !== 'pan' ? drag.renderToken : 0].join(':');
 }
-async function publishCameraScene(job, parts) {
+function measureCameraStage(name, start, end = performance.now()) {
+  const label = `ofmp:camera-${name}`;
+  performance.measure(label, { start, end });
+  performance.clearMeasures(label);
+  return end - start;
+}
+async function publishCameraScene(job, parts, timings) {
   const { window: box, frame } = job;
-  // During a rapid zoom-in, avoid parsing a scene that is already two
-  // levels behind. The next queued frame has the current detail level.
+  const trace = job.packet.trace && window.__ofmpCameraTrace;
+  const received = trace && performance.now();
+  const sample = trace && { worker: timings, workerAndTransferMs: received - job.sent };
   const visibleNow = () => {
-    if (!job.valid() || frame.w > view.w * 4) return false;
-    const coverage = sceneCoverage(box, view);
-    // A late result from an earlier camera position can erase geometry
-    // already visible near the edges of the current viewport.
-    return coverage > 0 && coverage >= sceneCoverage(retainedSceneWindow, view);
+    if (!job.valid() || !cameraFramePending || cameraSceneCurrent()) return false;
+    const deferDetail = deferCameraDetail();
+    const settled = deferDetail && cameraIdleTimer === null && drag?.type !== 'pan';
+    // If an intermediate zoom is obsolete and the current preview still
+    // covers the screen, leave it in place while the latest job catches up.
+    if (deferDetail && !settled && frame.w !== view.w && paintedCameraCoversView() &&
+        job.layout !== styleLayoutScale(project, scale(), zoomLevels.layoutScale, revision)) return false;
+    return cameraSceneFits(box, frame, view, retainedSceneWindow, settled, sceneBuffer());
   };
   try {
     if (!visibleNow()) return;
-    const publish = await prepareCameraScene($('scene'), parts, visibleNow);
+    const publish = await prepareCameraScene($('scene'), parts, visibleNow,
+      deferCameraDetail() && frame.w === paintedView?.w && frame.h === paintedView.h);
+    if (sample) sample.svgPrepareMs = measureCameraStage('svg-prepare', received);
     if (!publish || !visibleNow()) return;
+    const publishStart = sample && performance.now();
     publish($('sceneUnderlay'));
+    paintedLayoutScale = job.layout;
     placeCameraView(frame);
     transformPaintedView();
     retainedSceneWindow = box;
     lastSceneKey = job.sceneKey;
+    $('scene').querySelector('[data-grid]')?.remove();
     if ($('grid').checked && !usesGraticule(project))
       $('scene').insertAdjacentHTML('beforeend', gridMarkup(project.extent, box, job.packet.options.scale));
+    if (sample) sample.svgPublishMs = measureCameraStage('svg-publish', publishStart);
     if (cameraIdleTimer === null && drag?.type !== 'pan') finishCameraPreview();
   } finally {
+    if (sample) trace.samples.push(sample);
     if (cameraRequested === job) {
       cameraRequested = null;
       if (job.valid() && cameraFramePending && !cameraSceneCurrent()) requestCameraScene();
@@ -1220,6 +1241,14 @@ async function publishCameraScene(job, parts) {
 }
 function requestCameraScene() {
   if (!cameraFramePending || isPlanet(project)) return;
+  const renderScale = scale(), layout = styleLayoutScale(project, renderScale, zoomLevels.layoutScale, revision);
+  const moving = cameraIdleTimer !== null || drag?.type === 'pan';
+  if (deferCameraDetail() && moving && lastSceneKey &&
+      !sceneNeedsRefresh(retainedSceneWindow, view, paintedLayoutScale, layout)) {
+    // Keep the current SVG in place during a gesture when it already covers
+    // the view at this detail level. The idle callback requests exact scale.
+    return;
+  }
   const frame = { ...view };
   const retained = sceneWindow(frame, retainedSceneWindow, sceneBuffer());
   const box = retained === retainedSceneWindow
@@ -1235,16 +1264,18 @@ function requestCameraScene() {
   const valid = () => cameraEpoch === epoch && sourceValid();
   const draftValue = labelEditor && $('mapLabelEditor')?.value;
   const packet = {
+    trace: !!window.__ofmpCameraTrace,
     viewOnly, hidden: [...hidden], excluded: [...continuationFeatureIds(project, visibleContinuationReplacement())],
     references: project.references.filter(ref => referenceVisible(project, ref)).map(ref => ref.id),
     options: {
       revision: rev, smartRevision: rev, geometryRevision, terminalRevision: terminalGeometryRevision,
-      scale: scale(), layoutScale: zoomLevels.layoutScale, viewport: box, labels: showLabels,
+      scale: renderScale, layoutScale: zoomLevels.layoutScale, viewport: box, labels: showLabels,
+      partitionRoadBands: deferCameraDetail() && frame.w === paintedView?.w && frame.h === paintedView.h,
       labelDraft: labelEditor ? { id: labelEditor.id, name: draftValue?.trim() ? draftValue : '\u200b' } : null,
       ...editorPaintOptions(),
     },
   };
-  cameraRequested = { frame, window: box, project: owner, revision: rev, sourceValid, valid, sceneKey, packet };
+  cameraRequested = { frame, window: box, project: owner, revision: rev, sourceValid, valid, sceneKey, packet, layout };
   cameraWorker().request(cameraRequested);
 }
 function cameraWorker() {
@@ -1266,14 +1297,23 @@ function cameraSceneCurrent() {
 }
 function finishCameraPreview() {
   if (!cameraFramePending || drag?.type === 'pan' || !cameraSceneCurrent()) return;
-  // Scale-dependent edit handles need a refresh after zoom. A pan can
-  // re-anchor the scene and overlays without drawing their geometry again.
-  if (cameraOverlayScale !== scale()) render();
-  else {
-    placeCameraView(view);
-    cameraFramePending = false;
-    cameraScreenRect = null;
+  const renderScale = scale();
+  if (cameraOverlayScale !== renderScale && !deferCameraDetail()) {
+    render();
+    return;
   }
+  placeCameraView(view);
+  cameraFramePending = false;
+  cameraScreenRect = null;
+  if (cameraOverlayScale !== renderScale) {
+    const previousScale = renderScaleSnapshot;
+    cameraOverlayScale = renderScaleSnapshot = renderScale;
+    try { withStyleResolutionCache(() => renderEditorOverlays(renderScale)); }
+    finally { renderScaleSnapshot = previousScale; }
+    updateEditorPosition();
+    positionStructureLevelPrompt();
+  }
+  if (window.__ofmpCameraTrace) window.__ofmpCameraTrace.readyAt = performance.now();
 }
 let cameraOverlayScale = null;
 function previewCamera() {
@@ -1283,6 +1323,7 @@ function previewCamera() {
   cameraIdleTimer = setTimeout(() => {
     cameraIdleTimer = null;
     finishCameraPreview();
+    requestCameraScene();
   }, 110);
   if (renderRequest !== null && lastSceneKey && (!drag || drag.type === 'pan')) {
     cancelAnimationFrame(renderRequest);
@@ -1313,11 +1354,25 @@ function previewCamera() {
           }
         }
       }
+      const zooming = deferCameraDetail() && paintedView?.w !== view.w;
+      let delay = 0;
+      // Coalesce wheel bursts, with a deadline for zooming out past the
+      // preview. Pans continue requesting a fresh window near the edge.
+      if (zooming) {
+        const now = performance.now();
+        cameraZoomQueueStarted ??= now;
+        delay = paintedCameraCoversView() ? 65 : Math.max(0, Math.min(65, 220 - (now - cameraZoomQueueStarted)));
+      }
+      if (cameraSceneTask !== null && (zooming || cameraZoomQueueStarted !== null)) {
+        clearTimeout(cameraSceneTask);
+        cameraSceneTask = null;
+      }
       if (cameraSceneTask === null) cameraSceneTask = setTimeout(() => {
         cameraSceneTask = null;
+        cameraZoomQueueStarted = null;
         if (planetUI?.isEditing()) planetUI.refreshCamera();
         requestCameraScene();
-      }, 0);
+      }, delay);
     }
     updateCameraScale(scale(), zoomLevels.layoutScale);
     refreshPlatformPreview();
@@ -1738,6 +1793,7 @@ function render() {
   if (cameraSceneTask !== null) clearTimeout(cameraSceneTask);
   if (cameraIdleTimer !== null) clearTimeout(cameraIdleTimer);
   cameraSceneTask = cameraIdleTimer = null;
+  cameraZoomQueueStarted = null;
   cameraEpoch++;
   if (cameraRenderer?.source && cameraRenderer.source.project !== project) {
     cameraRenderer.close();
@@ -1805,6 +1861,7 @@ function renderFrame() {
   const sceneKey = sceneKeyFor(retainedSceneWindow, view);
   if (lastSceneKey !== sceneKey) {
     lastSceneKey = sceneKey;
+    paintedLayoutScale = styleLayoutScale(project, renderScale, zoomLevels.layoutScale, revision);
     const sceneRenderStarted = activeDragPerf ? performance.now() : 0;
     const fastOverlay = ((drag?.moved && !drag.committing) || affinePreview) && renderFastDragOverlay(affinePreview || drag);
     if (activeDragPerf) {
@@ -1901,6 +1958,30 @@ function renderFrame() {
       'beforeend',
       gridMarkup(project.extent, retainedSceneWindow, renderScale),
     );
+  renderEditorOverlays(renderScale);
+  $('caption').textContent = project.name;
+  if (!isPlanet(project)) updateEditorPosition();
+  const scaleControl = document.querySelector('.scale');
+  // A globe has no useful linear scale at the whole-world zoom. Once the
+  // user zooms into the sphere, the same scale markup becomes meaningful and
+  // is shown again; projected views always retain their scale bar.
+  scaleControl.hidden = !settings(project).showScale || (isPlanet(project) && !!planetUI?.isGlobe?.() &&
+    !(planetUI?.globeScaleVisible?.()));
+  updateCameraScale(renderScale, zoomLevels.layoutScale);
+  $('undo').disabled = !(engineeringUI?.canUndo() || history.length || draft.length);
+  $('redo').disabled = !(engineeringUI?.canRedo() || future.length);
+  if ($('finishDrawing')) $('finishDrawing').disabled = !draft.length;
+  updateTouchToolbar();
+  updateOperationHint();
+  positionStructureLevelPrompt();
+  planetUI?.refresh();
+}
+function updateEditorPosition() {
+  const point = cursorWorld || { x: view.x + view.w / 2, y: view.y + view.h / 2 };
+  $('position').textContent = planetUI?.cursorLabel?.(point) ||
+    `X ${Math.round(point.x)} m · Y ${Math.round(point.y)} m · Z ${osmZoom(zoomLevels.layoutScale).toFixed(1)}`;
+}
+function renderEditorOverlays(renderScale) {
   const lines = [isPlanet(project) ? '' :
     selectionTools?.isActive() ? selectionTools.overlay() : referenceOverlay(project, referenceSelection, renderScale)];
   if (mobile && tool === 'continue-pick') {
@@ -2078,26 +2159,6 @@ function renderFrame() {
   if (labelEditor && $('mapLabelEditor').value !== labelEditor.initialValue)
     syncLabelPreview($('mapLabelEditor').value);
   positionLabelEditor();
-  $('caption').textContent = project.name;
-  if (!isPlanet(project)) {
-    const point = cursorWorld || { x: view.x + view.w / 2, y: view.y + view.h / 2 };
-    $('position').textContent = planetUI?.cursorLabel?.(point) ||
-      `X ${Math.round(point.x)} m · Y ${Math.round(point.y)} m · Z ${osmZoom(zoomLevels.layoutScale).toFixed(1)}`;
-  }
-  const scaleControl = document.querySelector('.scale');
-  // A globe has no useful linear scale at the whole-world zoom.  Once the
-  // user zooms into the sphere, the same scale markup becomes meaningful and
-  // is shown again; projected views always retain their scale bar.
-  scaleControl.hidden = !settings(project).showScale || (isPlanet(project) && !!planetUI?.isGlobe?.() &&
-    !(planetUI?.globeScaleVisible?.()));
-  updateCameraScale(renderScale, zoomLevels.layoutScale);
-  $('undo').disabled = !(engineeringUI?.canUndo() || history.length || draft.length);
-  $('redo').disabled = !(engineeringUI?.canRedo() || future.length);
-  if ($('finishDrawing')) $('finishDrawing').disabled = !draft.length;
-  updateTouchToolbar();
-  updateOperationHint();
-  positionStructureLevelPrompt();
-  planetUI?.refresh();
 }
 function currentStructureSpan() {
   if (!selectedSpan) return null;

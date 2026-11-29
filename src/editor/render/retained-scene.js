@@ -172,16 +172,89 @@ export function updateRetainedScene(element, { geometry, decorations, geometryPl
   }
 }
 
+function parseCameraBatch(batch) {
+  const holder = document.createElementNS(svgNS, 'g');
+  holder.innerHTML = batch.map(({ markup }) => `<g>${markup}</g>`).join('');
+  batch.forEach((record, i) => { record.nodes = [...holder.children[i].childNodes]; });
+}
+
+function orderChildren(parent, nodes) {
+  const wanted = new Set(nodes);
+  for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
+  let cursor = parent.firstChild;
+  for (const node of nodes) {
+    if (node === cursor) cursor = cursor.nextSibling;
+    else parent.insertBefore(node, cursor);
+  }
+}
+
+async function prepareCameraRoadBand(markup, band, previous, valid) {
+  const { structure, fused } = band;
+  const prior = previous?.structure === structure && previous.fused === fused ? previous : null;
+  const node = prior?.node || document.createElementNS(svgNS, 'g');
+  if (!prior) node.setAttribute('data-structure-layer', structure);
+  const casingRoot = !fused ? node : prior?.casingRoot || document.createElementNS(svgNS, 'g');
+  if (fused && !prior) {
+    casingRoot.setAttribute('data-ground-casings', 'true');
+    casingRoot.setAttribute('mask', 'url(#ground-casing-fusion)');
+    node.append(casingRoot);
+  }
+  let position = band.casingOffset;
+  async function readStrokes(lengths, old, parent) {
+    const records = new Map();
+    let batch = [], size = 0;
+    const flush = async () => {
+      if (!batch.length) return true;
+      await yieldCameraWork();
+      if (!valid()) return false;
+      parseCameraBatch(batch);
+      if (!prior) for (const record of batch) parent.append(...record.nodes);
+      batch = [];
+      size = 0;
+      return true;
+    };
+    for (const [index, key] of band.keys.entries()) {
+      const length = lengths[index], text = markup.slice(position, position += length);
+      const saved = old?.get(key);
+      if (saved?.markup === text && saved.nodes.every(n => n.parentNode === parent)) records.set(key, saved);
+      else {
+        const record = { markup: text, nodes: [] };
+        records.set(key, record);
+        batch.push(record);
+        size += length;
+        if ((batch.length >= 96 || size >= 64 * 1024) && !await flush()) return null;
+      }
+    }
+    return await flush() ? records : null;
+  }
+  const casings = await readStrokes(band.casingLengths, prior?.casings, casingRoot);
+  if (!casings || !valid()) return null;
+  if (fused) position += '</g>'.length;
+  const transitions = markup.slice(position, position += band.transitionLength);
+  const middle = prior?.middle.markup === transitions ? prior.middle : { markup: transitions, nodes: [] };
+  if (middle !== prior?.middle && transitions) parseCameraBatch([middle]);
+  if (!prior) node.append(...middle.nodes);
+  const surfaces = await readStrokes(band.surfaceLengths, prior?.surfaces, node);
+  if (!surfaces || !valid()) return null;
+  const result = { structure, fused, node, casingRoot, casings, surfaces, middle };
+  if (prior) result.publish = () => {
+    const casingNodes = [...casings.values()].flatMap(record => record.nodes);
+    const surfaceNodes = [...surfaces.values()].flatMap(record => record.nodes);
+    if (fused) orderChildren(casingRoot, casingNodes);
+    orderChildren(node, [...(fused ? [casingRoot] : casingNodes), ...middle.nodes, ...surfaceNodes]);
+  };
+  return result;
+}
+
 // Assemble a complete camera frame out of the live tree in short tasks.
 // Input can advance the old scene while markup for the new one is parsed.
-export async function prepareCameraScene(element, parts, valid) {
+export async function prepareCameraScene(element, parts, valid, reuseGeometry = false) {
   const previous = scenes.get(element);
-  // Camera frames are assembled asynchronously in chunks. Reusing the live
-  // geometry node here mutates the visible scene before the new frame is
-  // complete; when a later chunk is delayed, whole tiles briefly disappear.
-  // Build off-DOM and publish atomically instead. Ordinary edit renders still
-  // use updateRetainedScene's incremental path.
-  const reusable = false;
+  // Reuse same-scale geometry only when there is an existing plan to patch.
+  // No live children are moved or removed until the complete frame is ready.
+  const reusable = reuseGeometry && parts.geometryPlan && previous?.geometryPlan &&
+    previous.geometryPlan.main.parentNode === previous.geometryNode &&
+    previous.geometryNode.parentNode === element;
   const geometryNode = reusable ? previous.geometryNode : document.createElementNS(svgNS, 'g');
   const decorationNode = document.createElementNS(svgNS, 'g');
   if (!reusable) geometryNode.dataset.sceneGeometry = '';
@@ -211,7 +284,7 @@ export async function prepareCameraScene(element, parts, valid) {
       let length = 0;
       const limit = Math.min(items.length, start + 192);
       do {
-        const item = items[start++];
+        const band = reusable && parts.roadBands?.get(start), item = items[start++];
         const occurrence = occurrences.get(item.key) || 0;
         occurrences.set(item.key, occurrence + 1);
         const key = item.key + ':' + occurrence;
@@ -221,15 +294,17 @@ export async function prepareCameraScene(element, parts, valid) {
         } else {
           const record = { markup: item.markup, nodes: null };
           geometryPlan.items.set(key, record);
-          batch.push(record);
-          length += item.markup.length;
+          if (band) {
+            record.band = await prepareCameraRoadBand(item.markup, band, before?.band, valid);
+            if (!record.band) return null;
+            record.nodes = [record.band.node];
+          } else {
+            batch.push(record);
+            length += item.markup.length;
+          }
         }
       } while (start < limit && batch.length < 64 && length < 95000);
-      if (batch.length) {
-        const holder = document.createElementNS(svgNS, 'g');
-        holder.innerHTML = batch.map(({ markup }) => '<g>' + markup + '</g>').join('');
-        batch.forEach((record, index) => { record.nodes = [...holder.children[index].childNodes]; });
-      }
+      if (batch.length) parseCameraBatch(batch);
     }
     if (!prior) {
       for (const record of geometryPlan.items.values()) main.append(...record.nodes);
@@ -251,6 +326,10 @@ export async function prepareCameraScene(element, parts, valid) {
   const bottom = document.createElementNS(svgNS, 'g');
   bottom.innerHTML = parts.bottom || '';
   return (underlay) => {
+    for (const record of geometryPlan?.items.values() || []) if (record.band?.publish) {
+      record.band.publish();
+      record.band.publish = null;
+    }
     if (reusable) {
       const prior = previous.geometryPlan;
       if (prior.prefix !== geometryPlan.prefix) {
@@ -258,7 +337,8 @@ export async function prepareCameraScene(element, parts, valid) {
         for (const node of geometryPlan.prefixNodes) geometryNode.insertBefore(node, prior.main);
       }
       for (const [key, record] of prior.items)
-        if (geometryPlan.items.get(key) !== record) for (const node of record.nodes) node.remove();
+        if (geometryPlan.items.get(key) !== record)
+          for (const node of record.nodes) if (!geometryPlan.items.get(key)?.nodes.includes(node)) node.remove();
       let cursor = prior.main.firstChild;
       for (const record of geometryPlan.items.values())
         for (const node of record.nodes) {

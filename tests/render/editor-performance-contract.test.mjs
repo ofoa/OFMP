@@ -8,6 +8,66 @@ import { settings } from '../../src/editor/state/settings.js';
 import { describeChange } from '../../src/editor/state/history-labels.js';
 import { drawing } from '../../src/editor/render/render.js';
 import { VectorTileCache } from '../../src/editor/render/tiles.js';
+import { joinedRoadEnds, RoadTerminalIndex } from '../../src/editor/render/junction-terminals.js';
+import { cameraSceneFits, sceneNeedsRefresh, sceneWindow } from '../../src/editor/render/scene-window.js';
+
+test('shared road candidates keep caps scoped to the roads painted in each view', () => {
+  const p = createProject();
+  const through = addFeature(p, 'primary', [{x: 0, y: 50}, {x: 100, y: 50}, {x: 200, y: 50}]);
+  const branch = addFeature(p, 'primary', [{x: 100, y: 0}, {x: 100, y: 50}]);
+  const distant = addFeature(p, 'primary', [{x: 400, y: 0}, {x: 400, y: 20}]);
+  const near = addFeature(p, 'primary', [{x: 120, y: 0}, {x: 120, y: 45}]);
+  const shared = new RoadTerminalIndex(p, p.features);
+  const ends = (roads, width) => joinedRoadEnds(p, roads, () => width, () => true, 1, p, shared);
+  assert.equal(ends([branch, through], 8)[0].style.endCap, 'butt');
+  assert.equal(ends([branch, distant], 8)[0], branch);
+  const shortThrough = { ...through, nodes: through.nodes.slice(0, 2) };
+  assert.equal(ends([branch, shortThrough], 8)[0], branch, 'a clipped road ends at the branch');
+  assert.equal(ends([branch, through], 2)[0].style.endCap, 'butt');
+  assert.equal(ends([near, through], 4)[0], near);
+  assert.equal(ends([near, through], 12)[0].style.endCap, 'butt');
+});
+
+test('camera road caches preserve exact scene parts through pans, scale changes and edits', () => {
+  const p = createProject();
+  const road = addFeature(p, 'primary', [{x: 0, y: 100}, {x: 400, y: 100}, {x: 1000, y: 100}], {name: '主路'});
+  addFeature(p, 'street', [{x: 400, y: 0}, {x: 400, y: 100}]);
+  const bridge = addFeature(p, 'primary', [{x: 430, y: 0}, {x: 430, y: 200}]);
+  bridge.structure = 'bridge';
+  const cache = new VectorTileCache();
+  function check(x, scale, revision) {
+    const options = {viewport: {x, y: 25, w: 250, h: 200}, scale, revision,
+      geometryRevision: revision, references: false, externalBackground: true};
+    let camera, exact;
+    drawing(p, {...options, cache, streamSceneParts: true, sceneParts: (parts) => { camera = parts; }});
+    drawing(p, {...options, cache: new VectorTileCache(), sceneParts: (parts) => { exact = parts; }});
+    assert.deepEqual(camera.geometryPlan, exact.geometryPlan);
+    assert.equal(camera.bottom, exact.bottom);
+    assert.equal(camera.decorationItems.join(''), exact.decorations);
+    return camera.geometryPlan;
+  }
+  const previous = check(240, 2, 1);
+  check(330, 2, 1);
+  check(650, 2, 1);
+  check(330, 12, 1);
+  p.nodes[road.nodes[1]] = {x: 400, y: 140};
+  assert.notDeepEqual(check(240, 2, 2), previous);
+});
+
+test('the camera reuses coverage during motion and rejects stale detail after settling', () => {
+  const view = {x: 100, y: 100, w: 100, h: 100};
+  const scene = sceneWindow(view);
+  const smallZoom = {x: 105, y: 105, w: 90, h: 90};
+  assert.equal(sceneNeedsRefresh(scene, smallZoom, 2, 2), false);
+  assert.equal(sceneNeedsRefresh(scene, smallZoom, 2, 3), true);
+  assert.equal(sceneNeedsRefresh(scene, {...view, x: 131}, 2, 2), true);
+  assert.equal(sceneNeedsRefresh(scene, {...view, x: 145}, 2, 2), true);
+  assert.equal(cameraSceneFits(scene, view, smallZoom, scene, false, .35), true);
+  assert.equal(cameraSceneFits(scene, view, smallZoom, scene, true, .35), false);
+  const exact = sceneWindow(smallZoom);
+  assert.equal(cameraSceneFits(exact, smallZoom, smallZoom, scene, true, .35), true);
+  assert.equal(cameraSceneFits(scene, view, {...view, x: 145}, sceneWindow({...view, x: 145}), false, .35), false);
+});
 
 test('history additions use linear identity lookup, not a scan of every other feature', () => {
   const features = Array.from({length: 1800}, (_, i) => ({id: 'f'+i, nodes: []}));

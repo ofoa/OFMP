@@ -48,6 +48,7 @@ export class CameraRenderer {
       this.active = current;
       if (waiting === current) this.waiting = null;
       current.id = ++this.serial;
+      if (current.packet.trace) current.sent = performance.now();
       this.worker.postMessage({ ...current.packet, type: 'render', key: this.source.key, id: current.id });
     } catch (error) {
       this.fail(error);
@@ -90,7 +91,7 @@ export class CameraRenderer {
     if (data.error) return this.fail(Error(data.error));
     if (!job || data.id !== job.id) return;
     try {
-      if (job.valid()) await this.publish(job, data.parts);
+      if (job.valid()) await this.publish(job, data.parts, data.timings);
       this.next();
     } catch (error) {
       this.fail(error);

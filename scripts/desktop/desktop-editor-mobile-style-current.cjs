@@ -619,7 +619,7 @@ app.on('browser-window-created', (_, win) =>
             !document.getElementById('map').style.transform &&
             !document.getElementById('mapCamera').hasAttribute('transform') &&
             document.getElementById('map').viewBox.baseVal.width<initialCameraWidth*.72`);
-          await run(`window.beforeHeldPan=document.querySelector('[data-scene-geometry]');`);
+          await run(`window.beforeHeldPan=document.querySelector('[data-scene-decorations]');`);
           await input.move(middle);
           await input.down(middle, 'middle');
           await until(`__ofmpInputDebug().drag==='pan'`);
@@ -630,7 +630,7 @@ app.on('browser-window-created', (_, win) =>
             current = {x:middle.x+width*(0.36+(i%23)*0.004),y:middle.y+40+(i%23)};
             await input.move(current, 4);
             await wait(20);
-            if (await run(`document.querySelector('[data-scene-geometry]')!==beforeHeldPan && __ofmpInputDebug().drag==='pan'`)) {
+            if (await run(`document.querySelector('[data-scene-decorations]')!==beforeHeldPan && __ofmpInputDebug().drag==='pan'`)) {
               publishedDuringPan = true;
               break;
             }

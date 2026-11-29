@@ -6,7 +6,7 @@ import {withDisplayZoom}from '../state/display-zoom.js';
 import {sharedOutlinePlan}from'./shared-outline.js';
 import {areaOutlinePaths}from'./area-outline.js';
 import { displayCarriageways } from '../../smart-roads/model/display-carriageways.js';
-import { joinedRoadEnds } from './junction-terminals.js';
+import { joinedRoadEnds, RoadTerminalIndex } from './junction-terminals.js';
 import { featureOpacity } from '../model/layer-opacity.js';
 import { deriveSmartProject } from '../../smart-roads/model/derived-project.js';
 import { roadWidth, roadEdgeWidth, casingEdgeWidthPx, casingInteriorWidthPx } from './road-width.js';
@@ -27,7 +27,7 @@ import { VectorTileCache, arrowLayout } from './tiles.js';
 import { directionVisible } from './scale.js';
 import { polygonArea } from '../geometry/line-math.js';
 import { oceanSurface, surfacePath, waterSurfaceLayout, isWaterCutout, isWaterSurface } from '../geometry/water-surfaces.js';
-import { resolvedStyle, lineFamily, isStyledRoad, withStyleResolutionCache } from '../model/style-resolver.js';
+import { resolvedStyle, lineFamily, withStyleResolutionCache } from '../model/style-resolver.js';
 export { arrowLayout };
 export const esc = (s) =>
   String(s ?? '').replace(
@@ -35,6 +35,11 @@ export const esc = (s) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 export function featureStyle(p, f, scale = null) {
+  if (f && framePaths?.project === p && framePaths.scale === scale) {
+    const styles = framePaths.styles;
+    if (!styles.has(f)) styles.set(f, resolvedStyle(p, f, framePaths.zoom));
+    return styles.get(f);
+  }
   return resolvedStyle(p, f, scale == null ? null : osmZoom(scale));
 }
 export const usesScreenWidth = (id) =>
@@ -46,6 +51,11 @@ export const usesScreenWidth = (id) =>
 import { isTextFeature as isLabelFeature } from '../model/catalog.js';
 const smartRenderCache = new WeakMap();
 export function lineWidth(p, f, scale = 1) {
+  if (f && framePaths?.project === p && framePaths.scale === scale) {
+    const widths = framePaths.widths;
+    if (!widths.has(f)) widths.set(f, withProjectCatalog(p, () => projectLineWidth(p, f, scale)));
+    return widths.get(f);
+  }
   return withProjectCatalog(p, () => projectLineWidth(p, f, scale));
 }
 function projectLineWidth(p, f, scale = 1) {
@@ -85,7 +95,10 @@ const renderObjectId = (feature) =>
     : feature.extensions?.smartPart?.sourceObject || feature.extensions?.smartPart?.parent || feature.id);
 let framePaths = null;
 function pathData(p, f) {
-  const cached = framePaths?.paths.get(f);
+  const persistent = framePaths?.project === p && f.geometry === 'line' && !f.holes?.length
+    ? framePaths.roadPaths : null;
+  const paths = persistent || framePaths?.paths, key = persistent ? f.nodes : f;
+  const cached = paths?.get(key);
   if (cached !== undefined) return cached;
   const path = rings(f)
     .map(
@@ -94,7 +107,7 @@ function pathData(p, f) {
         (f.geometry === 'polygon' ? ' Z' : ''),
     )
     .join(' ');
-  framePaths?.paths.set(f, path);
+  paths?.set(key, path);
   return path;
 }
 function patternBody(value, color) {
@@ -485,6 +498,29 @@ function surface(p, f, scale, lodScale = scale, viewport = null) {
   }
   return `<g data-id="${esc(renderObjectId(f))}" ${f.extensions?.displayUnion ? 'pointer-events="none"' : ''}${s.opacity !== undefined ? ` opacity="${s.opacity}"` : ''}>${result}</g>`;
 }
+
+function roadStroke(p, f, scale, layoutScale, viewport, renderCasing) {
+  const paint = framePaths.roadPaint;
+  const render = () => renderCasing ? casing(p, f, scale, viewport) : surface(p, f, scale, layoutScale, viewport);
+  if (!paint || f.holes?.length) return render();
+  // These are the only feature changes made by the terminal and transition
+  // passes. All authored stroke settings belong to the tile's revision.
+  const caps = (f.style?.startCap === 'butt' ? 1 : 0) | (f.style?.endCap === 'butt' ? 2 : 0) |
+    (f._continuationCaps?.startCap ? 4 : 0) | (f._continuationCaps?.endCap ? 8 : 0) |
+    (f._terminalCaps?.startCap === 'butt' ? 16 : 0) | (f._terminalCaps?.endCap === 'butt' ? 32 : 0);
+  const entries = renderCasing ? paint.casings : paint.surfaces;
+  const saved = entries.get(f.id);
+  if (saved?.nodes === f.nodes && saved.caps === caps) return saved.markup;
+  const markup = render();
+  // Custom patterns are clipped to the exact viewport. Ordinary dashes only
+  // need that clipping at z20+, where this cache is disabled altogether.
+  const size = paint.size + markup.length - (saved?.markup.length || 0);
+  if (size <= 4 * 1024 * 1024 && (renderCasing || !featureStyle(p, f, scale).linePattern?.svg)) {
+    entries.set(f.id, { nodes: f.nodes, caps, markup });
+    paint.size = size;
+  }
+  return markup;
+}
 function icon(p, f, scale, anchor = null, style = null, symbolCategory = f.category) {
   const q = anchor || p.nodes[f.nodes[0]],
     s = style || featureStyle(p, f, scale);
@@ -650,6 +686,7 @@ function drawProject(
     waterClipOnly = null,
     onStage = null,
     streamSceneParts = false,
+    partitionRoadBands = false,
     paintViewport = null,
     appendingPoints = false,
     flushSmartDraftEnds = false,
@@ -657,9 +694,12 @@ function drawProject(
 ) {
   const originalVisible = visible;
   layoutScale=styleLayoutScale(p,scale,layoutScale,revision);
-  const road = (f) =>
-    f.geometry === 'line' &&
-    isStyledRoad(p, f, osmZoom(scale));
+  const roadKinds = new WeakMap();
+  const road = (f) => {
+    if (f.geometry !== 'line') return false;
+    if (!roadKinds.has(f)) roadKinds.set(f, lineFamily(f, featureStyle(p, f, scale)) === 'road');
+    return roadKinds.get(f);
+  };
   const closedRoad = (f) => road(f) && f.nodes?.length > 2 && f.nodes[0] === f.nodes.at(-1);
   const engine = cache || new VectorTileCache();
   const sourceTile = engine.sourceView(p, revision, layoutScale, viewport, originalVisible, labelDraft);
@@ -695,6 +735,11 @@ function drawProject(
     if (cache && smartKey !== undefined) smartRenderCache.set(owner, { key: smartKey, scene: smartProject });
   }
   p = displayCarriageways(smartProject, layoutScale);
+  framePaths.project = p;
+  framePaths.scale = scale;
+  framePaths.zoom = osmZoom(scale);
+  framePaths.styles = new WeakMap();
+  framePaths.widths = new WeakMap();
   if (onStage) onStage('smart', performance.now());
   visible = (f) => originalVisible(p.smartParents?.get(f.extensions?.smartPart?.parent) || f);
   const labelKey = `${sourceTile.key}:${layoutScale}:${labels}`;
@@ -707,6 +752,28 @@ function drawProject(
     labelCache.owner === owner && labelCache.key === labelKey ? labelCache.decorations : null;
   const entry = engine.layout(p, `${revision}:${sourceTile.key}`, layoutScale, visible, sourceTile.bounds, labels, retainedLabels),
     queried = engine.query(entry, viewport, arrows ? scale : 0);
+  // Ordinary source tiles share immutable world coordinates in a worker
+  // snapshot. Their paths and terminals can outlive a tile or zoom level.
+  // Derived smart-road scenes can supply different nodes for the same tile.
+  let roadGeometry = null;
+  if (cache && streamSceneParts && geometryRevision != null && !fastDrag) {
+    const source = !p.smartSource && p.nodes === owner.nodes ? owner : p;
+    roadGeometry = engine.roadGeometry;
+    if (roadGeometry?.source !== source || roadGeometry.revision !== revision || roadGeometry.geometryRevision !== geometryRevision) {
+      roadGeometry = engine.roadGeometry = { source, revision, geometryRevision, pieces: new WeakMap(), paths: new WeakMap() };
+    }
+    if (!framePaths.precision) framePaths.roadPaths = roadGeometry.paths;
+    if (osmZoom(scale) < 20) {
+      if (roadGeometry.paint?.scale !== scale || roadGeometry.paint.project !== p || roadGeometry.paint.precision !== framePaths.precision)
+        roadGeometry.paint = { project: p, scale, precision: framePaths.precision, casings: new Map(), surfaces: new Map(), size: 0 };
+      framePaths.roadPaint = roadGeometry.paint;
+    }
+  }
+  const linePieces = (feature) => {
+    if (!roadGeometry || !feature.spans?.length) return pieces(p, feature);
+    if (!roadGeometry.pieces.has(feature)) roadGeometry.pieces.set(feature, pieces(p, feature));
+    return roadGeometry.pieces.get(feature);
+  };
   if (cache) engine.retainedLabels = { owner, key: labelKey, revision, decorations: entry.decorations };
   if (onStage) onStage('layout', performance.now());
   const originals = queried.features
@@ -717,9 +784,13 @@ function drawProject(
       return { ...f, nodes, ...(holes.length ? { holes } : {}) };
     });
   const byId = new Map(originals.map((f) => [f.id, f]));
-  const zoom = osmZoom(scale);
+  const zoom = framePaths.zoom;
   const paintContext = { railwayEditing };
-  const planeOf = feature => paintClass(feature, p, zoom, paintContext);
+  const planes = new WeakMap();
+  const planeOf = (feature) => {
+    if (!planes.has(feature)) planes.set(feature, paintClass(feature, p, zoom, paintContext));
+    return planes.get(feature);
+  };
   const highPlane = originals.some(f => f.geometry === 'point' && planeOf(f) !== 'marker') &&
     originals.some(f => f.geometry !== 'point' && ['below-icons', 'top'].includes(planeOf(f)));
   const inlineText=f=>!highPlane&&!!f&&isLabelFeature(f)&&planeOf(f)!=='marker';
@@ -762,9 +833,11 @@ function drawProject(
       : JSON.stringify([geometryRevision, sourceTile.bounds, scale, layoutScale, viewport, references, background, railwayEditing,railwayLockMode]);
   const savedPaint = paintKey && engine.retainedPaint;
   let retainedGeometryPlan=savedPaint?.plan||null;
+  let roadBands = savedPaint?.roadBands;
   let bottom = savedPaint?.bottom || '', top = savedPaint?.top || '';
   const comparePaintAtZoom=preparedPaintOrder(p,zoom,paintContext);
   const buildGeometry = () => {
+    roadBands = streamSceneParts && partitionRoadBands ? new Map() : null;
     // Nested water/land surfaces paint from largest to smallest: sea → island → lake.
     const waterLayers = originals
       .filter((f) => f.geometry === 'polygon' && planeOf(f) === 'water')
@@ -791,7 +864,7 @@ function drawProject(
             ? 11.5
             : (surfaceOrder.get(f.id) ?? category(f.category).order);
     let features = originals
-      .flatMap((f) => pieces(p, f))
+      .flatMap(linePieces)
       .sort(
         (a, b) =>
           comparePaintAtZoom(a, b) ||
@@ -799,6 +872,12 @@ function drawProject(
           (road(a) && road(b) ? roadPaintOrder(a, b) : 0) ||
           (entry.paintOrder.get(renderObjectId(a)) ?? 0) - (entry.paintOrder.get(renderObjectId(b)) ?? 0),
       );
+    if (roadGeometry && (!roadGeometry.terminals ||
+      (roadGeometry.terminals.project !== p && !roadGeometry.terminals.covers(features)))) {
+      roadGeometry.terminals = new RoadTerminalIndex(p, entry.features
+        .filter((f) => f.geometry === 'line' && !f.extensions?.svgSource)
+        .flatMap(linePieces));
+    }
     features = fastDrag
       ? features
       : joinedRoadEnds(
@@ -815,6 +894,7 @@ function drawProject(
           },
           cache ? (terminalRevision ?? geometryRevision ?? revision) : null,
           owner,
+          roadGeometry?.terminals,
         );
     // Physical structure bands are complete painter planes. Tunnel planes are
     // emitted first, every ground road shares one casing plane, and bridge
@@ -931,7 +1011,9 @@ function drawProject(
               color: (feature) => esc(featureStyle(p, feature, scale).color),
               edge: (feature) => roadEdgeWidth(p, feature, scale) * scale,
             });
-      parts.push(`<g data-structure-layer="${rank < 0 ? 'tunnel' : rank > 0 ? 'bridge' : 'ground'}">`);
+      const structure = rank < 0 ? 'tunnel' : rank > 0 ? 'bridge' : 'ground';
+      const header = `<g data-structure-layer="${structure}">`;
+      parts.push(header);
       const continuousGroup = group.map(feature => {
         const caps = round.terminalCaps?.get(feature.id);
         if (flushSmartDraftEnds && feature.extensions?.smartPart && !feature.extensions.smartPart.junction) {
@@ -940,18 +1022,29 @@ function drawProject(
         return caps ? { ...feature, _terminalCaps: caps } : feature;
       });
       const fused = ordinary && fuseGround && group.some(f => groundIds.has(f.id));
-      if(fused)parts.push('<g data-ground-casings="true" mask="url(#ground-casing-fusion)">');
-      for (const feature of continuousGroup)parts.push(roadMarkup(feature,outlines.wrap(feature,casing(p,feature,scale,viewport))));
-      if(fused)parts.push('</g>');
-      if (ordinary) parts.push(layerWrap(group[0],round.borders+round.fills));
+      const casingHeader = fused ? '<g data-ground-casings="true" mask="url(#ground-casing-fusion)">' : '';
+      if (fused) parts.push(casingHeader);
+      const casingStart = parts.length;
+      for (const feature of continuousGroup)
+        parts.push(roadMarkup(feature, outlines.wrap(feature, roadStroke(p, feature, scale, layoutScale, viewport, true))));
+      if (fused) parts.push('</g>');
+      const transitions = ordinary ? layerWrap(group[0], round.borders + round.fills) : '';
+      if (ordinary) parts.push(transitions);
+      const surfaceStart = parts.length;
       for (const feature of continuousGroup)
         parts.push(
-          roadMarkup(feature, surface(p, feature, scale, layoutScale, viewport) + (round.byFeature.get(feature) || '')),
+          roadMarkup(feature, roadStroke(p, feature, scale, layoutScale, viewport, false) + (round.byFeature.get(feature) || '')),
         );
       parts.push('</g>');
+      if (roadBands) return {
+        structure, fused, keys: group.map(f => f.id), casingOffset: header.length + casingHeader.length,
+        casingLengths: Uint32Array.from(group, (_, index) => parts[casingStart + index].length),
+        surfaceLengths: Uint32Array.from(group, (_, index) => parts[surfaceStart + index].length),
+        transitionLength: transitions.length,
+      };
     };
     const prefix=parts.join(''),retainedItems=[], bottomParts=[], topParts=[];
-    const retainItem=(key,start,plane)=>{
+    const retainItem=(key,start,plane,band)=>{
       if (plane === 'bottom' || plane === 'top') {
         const target = plane === 'bottom' ? bottomParts : topParts;
         target.push(parts.splice(start).join(''));
@@ -959,7 +1052,10 @@ function drawProject(
       }
       if (sceneParts || paintKey) {
         const markup=parts.length===start+1?parts[start]:parts.slice(start).join('');
-        if(markup)retainedItems.push({key,markup});
+        if (markup) {
+          if (band && markup.length >= 64 * 1024) roadBands.set(retainedItems.length, band);
+          retainedItems.push({key,markup});
+        }
       }
     };
     parts.push('<g stroke-linecap="round" stroke-linejoin="round">');
@@ -974,6 +1070,7 @@ function drawProject(
       // mistaken for a label-only feature and silently dropped.
       if (entry.geometryVisible && !entry.geometryVisible.has(f._sourceFeatureId || f.id)&&!inlineTextMarks.has(f.id)) continue;
       const retainedStart=parts.length;
+      let band;
       const s = featureStyle(p, f, scale);
       const plane = f.geometry === 'point' ? null : planeOf(f);
       if (isWaterCutout(p, f, zoom)) {
@@ -1005,7 +1102,7 @@ function drawProject(
         if(inlineText(f))for(const[index,mark]of(inlineTextMarks.get(f.id)||[]).entries())parts.push(paint(f,decoration(mark,scale,index)));
         if(!highPlane&&planeOf(f)!=='marker')parts.push(paint(f,icon(p,f,scale)));
       }
-      else if (road(f)) emitRoadGroup(roadGroupOf.get(f));
+      else if (road(f)) band = emitRoadGroup(roadGroupOf.get(f));
       else {
         // Structure casings apply to every line family, including rail and
         // other non-road paths. Tunnel fragments used to skip this branch and
@@ -1015,7 +1112,7 @@ function drawProject(
           parts.push(paint(f, paintGeometry(f, casing(p, f, scale, viewport))));
         parts.push(paint(f, paintGeometry(f, surface(p, f, scale, layoutScale, viewport))));
       }
-      retainItem(f.id,retainedStart,plane);
+      retainItem(f.id,retainedStart,plane,band);
     }
     if (patternDefs.length) parts.unshift(`<defs>${patternDefs.join('')}</defs>`);
     retainedGeometryPlan={prefix:(patternDefs.length?`<defs>${patternDefs.join('')}</defs>`:'')+prefix,items:retainedItems};
@@ -1027,7 +1124,7 @@ function drawProject(
   const geometryMarkup = reusePaint ? savedPaint.markup : buildGeometry();
   if (onStage) onStage('geometry', performance.now());
   if (paintKey && !reusePaint) {
-    engine.retainedPaint = { project: owner, key: paintKey, markup: geometryMarkup, plan:retainedGeometryPlan, bottom, top };
+    engine.retainedPaint = { project: owner, key: paintKey, markup: geometryMarkup, plan:retainedGeometryPlan, roadBands, bottom, top };
     engine.stats.paintBuilds = (engine.stats.paintBuilds || 0) + 1;
   }
   const parts = [externalBackground ? '' : bottom, geometryMarkup];
@@ -1082,7 +1179,7 @@ function drawProject(
     geometry: streamSceneParts && retainedGeometryPlan ? null : geometryMarkup + '</g>',
     decorations: streamSceneParts ? null : decorations,
     geometryPlan: retainedGeometryPlan, bottom,
-    ...(streamSceneParts ? { decorationItems } : {}),
+    ...(streamSceneParts ? { decorationItems, roadBands } : {}),
   });
   parts.push(decorations, '</g>');
   if (onStage) onStage('decorations', performance.now());

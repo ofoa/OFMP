@@ -27,7 +27,8 @@ self.onmessage = ({ data }) => {
           !hidden.has(group) && !hidden.has(feature.category) && !excluded.has(feature.id) &&
           !excluded.has(feature.extensions?.smartPart?.parent) && (!source || references.has(source.refId));
       };
-      let scene;
+      let scene, start = data.trace ? performance.now() : null;
+      const timings = data.trace ? {} : null;
       drawing(project, {
         ...data.options,
         cache,
@@ -36,10 +37,16 @@ self.onmessage = ({ data }) => {
         background: false,
         externalBackground: true,
         streamSceneParts: true,
+        onStage: timings && ((name, end) => {
+          timings[name] = end - start;
+          performance.measure(`ofmp:camera-worker-${name}`, { start, end });
+          performance.clearMeasures(`ofmp:camera-worker-${name}`);
+          start = end;
+        }),
         sceneParts: (parts) => { scene = parts; },
       });
       if (!scene) throw Error('Camera render did not produce a scene');
-      self.postMessage({ id: data.id, parts: scene });
+      self.postMessage({ id: data.id, parts: scene, timings });
     }
   } catch (error) {
     self.postMessage({ id: data.id, error: error.message });

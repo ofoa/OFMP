@@ -52,6 +52,7 @@
     "test:driving-side": "electron scripts/desktop/desktop-driving-side.cjs",
     "test:gray-style": "electron scripts/desktop/desktop-gray-style.cjs",
     "test:editor-performance": "electron scripts/benchmarks/desktop-editor-performance.cjs",
+    "bench:desktop-camera": "electron scripts/desktop/desktop-camera-history.cjs --ofmp-camera-only",
     "test:editor-performance-repeat": "node scripts/benchmarks/repeat-editor-performance.cjs",
     "test:planet-alpha": "electron scripts/desktop/desktop-planet-alpha-pixels.cjs",
     "bench:shared-algorithms": "node scripts/benchmarks/shared-algorithms.mjs",

@@ -1,16 +1,20 @@
-const { app, dialog } = require('electron');
+const { app, contentTracing, dialog, screen } = require('electron');
 const assert = require('node:assert/strict');
 const os = require('node:os');
 const path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
-const { mkdtempSync } = require('node:fs');
-const sample = process.env.OFMP_PERF_PLANE || path.join(os.homedir(), 'Downloads', '玭城.ofmp');
+const { existsSync, mkdtempSync } = require('node:fs');
+const { createNativeInput } = require('../helpers/desktop-native-input.cjs');
+const cameraOnly = process.argv.includes('--ofmp-camera-only');
+const shanghai = path.join(__dirname, '../../上海内环路网/上海内环高架与快速路网.ofmp');
+const sample = process.env.OFMP_PERF_PLANE || (cameraOnly && existsSync(shanghai) ? shanghai :
+  path.join(os.homedir(), 'Downloads', '玭城.ofmp'));
 const planet = process.env.OFMP_PERF_PLANET;
 
 app.setPath('userData', mkdtempSync(path.join(os.tmpdir(), 'ofmp-camera-history-')));
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-app.commandLine.appendSwitch('enable-unsafe-swiftshader');
+if (!cameraOnly) app.commandLine.appendSwitch('enable-unsafe-swiftshader');
 let file = sample;
 dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
 const timeout = setTimeout(() => app.exit(2), 120000);
@@ -23,7 +27,8 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
   });
   const run = source => wc.executeJavaScript(source);
   const mouse = event => wc.sendInputEvent(event);
-  const percentile = (data, p) => data.toSorted((a, b) => a - b)[Math.min(data.length - 1, Math.floor(data.length * p))];
+  let input;
+  const percentile = (data, p) => data.toSorted((a, b) => a - b)[Math.ceil(data.length * p) - 1];
   const round = n => Math.round(n * 10) / 10;
   const open = async fixture => {
     file = fixture;
@@ -37,14 +42,19 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     const r = document.getElementById('viewport').getBoundingClientRect();
     return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), width: r.width };
   })()`);
-  async function camera(label, globe = false) {
+  async function camera(label, globe = false, gesture = 'both') {
     const { x, y, width } = await center();
     const begin = () => run(`(() => {
       const probe = { frames: [], inputs: 0, published: 0, moving: true, stop: false, longFrames: [] };
       window.__cameraBenchmark = probe;
-      const countInput = () => probe.inputs++;
-      window.addEventListener('pointermove', countInput, true);
-      window.addEventListener('wheel', countInput, true);
+      const countInput = (event) => {
+        if (${cameraOnly} && event.type === 'pointermove' && !(event.buttons & 4)) return;
+        probe.inputs++;
+        probe.lastInput = performance.now();
+      };
+      const events = ['pointermove', 'pointerup', 'wheel'];
+      window.__ofmpCameraTrace = ${cameraOnly} ? { readyAt: 0, samples: [] } : null;
+      for (const event of events) window.addEventListener(event, countInput, true);
       const observer = new MutationObserver(() => { if (probe.moving) probe.published++; });
       observer.observe(document.querySelector('${globe ? ".planet-globe" : label === "mercator" ? ".planet-vector-overlay" : "#scene"}'), { childList:true, subtree:true });
       const longFrames = new PerformanceObserver(list => {
@@ -58,7 +68,7 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
         if (probe.stop) {
           observer.disconnect();
           longFrames.disconnect();
-          for (const event of ['pointermove','wheel']) window.removeEventListener(event,countInput,true);
+          for (const event of events) window.removeEventListener(event,countInput,true);
         } else {
           probe.frames.push(now); requestAnimationFrame(frame);
         }
@@ -66,17 +76,32 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
       requestAnimationFrame(frame);
     })()`);
     await begin();
-    mouse({type:'mouseMove', x, y});
-    const button = globe ? 'left' : 'middle';
-    mouse({type:'mouseDown', button, x, y, clickCount:1});
-    for (let i = 1; i <= 72; i++) {
-      mouse({type:'mouseMove', button, x:Math.round(x + (width * .42) * Math.sin(i / 13)), y:y + Math.round(60 * Math.sin(i / 21))});
-      await wait(12);
+    if (gesture !== 'zoom') {
+      const button = globe ? 'left' : 'middle';
+      if (input) {
+        await input.move({x, y});
+        await input.down({x, y}, button);
+      } else {
+        mouse({type:'mouseMove', x, y});
+        mouse({type:'mouseDown', button, x, y, clickCount:1});
+      }
+      let position;
+      for (let i = 1; i <= 72; i++) {
+        position = {x:Math.round(x + (width * .42) * Math.sin(i / 13)), y:y + Math.round(60 * Math.sin(i / 21))};
+        if (input) await input.move(position, 4);
+        else mouse({type:'mouseMove', button, ...position});
+        await wait(12);
+      }
+      if (input) await input.up(position, button);
+      else mouse({type:'mouseUp', button, x, y, clickCount:1});
     }
-    mouse({type:'mouseUp', button, x, y, clickCount:1});
-    for (let i = 0; i < 56; i++) {
-      mouse({ type:'mouseWheel', x, y, deltaX:0, deltaY: -((Math.floor(i / 8) % 2) * 2 - 1) * 100, modifiers:[], canScroll:true });
-      await wait(18);
+    if (gesture !== 'pan') {
+      for (let i = 0; i < 56; i++) {
+        const direction = Math.floor(i / 8) % 2 ? 1 : -1;
+        if (input) await input.wheel({x, y}, direction * 100);
+        else mouse({ type:'mouseWheel', x, y, deltaX:0, deltaY: -direction * 100, modifiers:[], canScroll:true });
+        await wait(18);
+      }
     }
     const stats = await run(`(() => {
       const probe = window.__cameraBenchmark;
@@ -85,12 +110,30 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     })()`);
     const drops = stats.frames.slice(1).map((end, i) => end - stats.frames[i]);
     assert.ok(drops.length && stats.inputs > 10, label + ' did not receive gestures');
-    if (process.env.OFMP_VERIFY_PROGRESS === '1' && !globe)
+    if (process.env.OFMP_VERIFY_PROGRESS === '1' && !globe && gesture !== 'zoom')
       assert.ok(stats.published > 0, label + ' scene must update during the gesture');
+    let settleMs, stages;
+    if (cameraOnly) {
+      for (let i = 0; i < 200; i++) {
+        const trace = await run('window.__ofmpCameraTrace');
+        if (trace.readyAt >= stats.lastInput) {
+          settleMs = trace.readyAt - stats.lastInput;
+          stages = trace.samples;
+          break;
+        }
+        await wait(25);
+      }
+      assert.ok(Number.isFinite(settleMs), `${label} did not settle after ${stats.inputs} inputs and ${stats.published} scene updates`);
+      assert.equal(await run(`import('./src/editor/render/retained-scene.js')
+        .then(m => m.retainedSceneMatches(document.getElementById('scene'))) `), true,
+      `${label} did not publish the exact SVG scene`);
+    }
     console.log('CAMERA', JSON.stringify({ label, events:stats.inputs, frames: drops.length,
       p95ms:round(percentile(drops,.95)), maxMs:round(Math.max(...drops)), over50:drops.filter(ms=>ms>50).length,
-      sceneUpdates:stats.published, longest:stats.longFrames.toSorted((a,b)=>b.ms-a.ms).slice(0,5) }));
-    await wait(600);
+      sceneUpdates:stats.published, longest:stats.longFrames.toSorted((a,b)=>b.ms-a.ms).slice(0,5),
+      settleMs: settleMs == null ? undefined : round(settleMs), stages }));
+    if (!cameraOnly) await wait(600);
+    return { drops, settleMs };
   }
   async function measureHistory(id) {
     return round(await run(`(async () => {
@@ -102,12 +145,47 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
   }
 
   try {
+    if (cameraOnly) assert.ok(existsSync(sample), 'Set OFMP_PERF_PLANE to a large local .ofmp project');
     await run(`new Promise(resolve => {
       const check = () => typeof __ofmpLoadProjectForTest === 'function' ? resolve() : setTimeout(check, 50);
       check();
     })`);
     await open(sample);
     console.log('FIXTURE', JSON.stringify(await run('__ofmpPerformanceSummary()')));
+    if (cameraOnly) {
+      input = await createNativeInput(wc, { wait: async () => {} });
+      win.setSize(1500, 1000);
+      await wait(400);
+      const display = screen.getDisplayMatching(win.getBounds());
+      console.log('DISPLAY', JSON.stringify({ bounds: win.getBounds(), scale: display.scaleFactor,
+        refreshRate: display.displayFrequency, gpu: app.getGPUFeatureStatus() }));
+      const tracePath = process.env.OFMP_PERF_TRACE;
+      if (tracePath) await contentTracing.startRecording({
+        included_categories: ['devtools.timeline', 'blink.user_timing', 'cc', 'viz', 'gpu'],
+      });
+      const scenarios = { pan: [], zoom: [] };
+      try {
+        for (let i = 0; i < 5; i++) for (const gesture of Object.keys(scenarios)) {
+          await run("document.getElementById('fit').click()");
+          await wait(160);
+          scenarios[gesture].push(await camera(`${gesture}-${i + 1}`, false, gesture));
+        }
+      } finally {
+        if (tracePath) console.log('TRACE', await contentTracing.stopRecording(path.resolve(tracePath)));
+      }
+      for (const [gesture, runs] of Object.entries(scenarios)) {
+        const frameP95ms = percentile(runs.flatMap((run) => run.drops), .95);
+        const settleP95ms = percentile(runs.map((run) => run.settleMs), .95);
+        console.log('CAMERA_SUMMARY', JSON.stringify({ gesture, frameP95ms: round(frameP95ms), settleP95ms: round(settleP95ms) }));
+        if (process.env.OFMP_PERF_CHECK_BUDGET === '1') {
+          assert.ok(frameP95ms <= 33.4, `${gesture} frame p95 was ${frameP95ms} ms`);
+          assert.ok(settleP95ms <= 500, `${gesture} scene settle p95 was ${settleP95ms} ms`);
+        }
+      }
+      clearTimeout(timeout);
+      app.exit(0);
+      return;
+    }
     await camera('plane');
     await run("document.getElementById('fit').click()");
     const {x,y} = await center();
