@@ -728,7 +728,10 @@ export function extractRoadFaces(
       segments.push({ a, b, widthM: road.widthM, roadId: road.id });
     }
   if(connectPhysicalEnds&&segments.length) {
-    const prepared=prepareSegments(segments),radius=Math.max(...segments.map(s=>s.widthM/2));
+    const prepared = prepareSegments(segments);
+    // A full-map topology can contain more segments than the worker's call argument limit.
+    let radius = -Infinity;
+    for (const segment of segments) radius = Math.max(radius, segment.widthM / 2);
     const project=(p,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy||1)));return {x:a.x+dx*t,y:a.y+dy*t};};
     for(const road of roads) {
       if(!(road.widthM>.1)||distance(road.points[0],road.points.at(-1))<snapTolerance)continue;
