@@ -3197,9 +3197,9 @@ const measurementDistance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const measurementText = (value, area = false) => area
   ? value >= 1e6 ? `${(value / 1e6).toFixed(2)} km²` : `${value.toFixed(1)} m²`
   : value >= 1000 ? `${(value / 1000).toFixed(2)} km` : `${value.toFixed(1)} m`;
-function measurementMarkup() {
+function measurementMarkup(projectPoint = null) {
   return [...completedMeasurements, ...(measurement ? [measurement] : [])]
-    .map(measurementItemMarkup).join('');
+    .map((item) => measurementItemMarkup(item, projectPoint)).join('');
 }
 function measurementItemMarkup(measurement, projectPoint = null) {
   if (!measurement) return '';
@@ -9685,8 +9685,7 @@ planetUI = installPlanet({
   ], document.querySelector('[data-planet=import]').getBoundingClientRect().left,
   document.querySelector('[data-planet=import]').getBoundingClientRect().bottom),
   measurementActive: () => tool === 'measure',
-  renderGlobeMeasurement: projectPoint => [...completedMeasurements, ...(measurement ? [measurement] : [])]
-    .map(item => measurementItemMarkup(item, projectPoint)).join(''),
+  renderGlobeMeasurement: measurementMarkup,
   pickMeasurement: addMeasurementPoint,
   hoverMeasurement: q => { if (measurement && !measurement.finished) measurement.hover = q; },
   getReferenceSelection: () => referenceSelection,
