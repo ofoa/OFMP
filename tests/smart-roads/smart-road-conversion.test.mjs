@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { webcrypto } from 'node:crypto';
 import { addFeature, createProject, validateProject } from "../../src/editor/model/model.js";
+import { propertyView } from "../../src/editor/model/properties.js";
 import { applyRoadProfile, changeRoadMode, roadProfile, roadWidthMeters } from "../../src/smart-roads/model/profile.js";
 
 globalThis.crypto ??= webcrypto;
@@ -31,7 +32,7 @@ test('drawing defaults create an undivided smart road with editable directional 
   const road = addFeature(project, 'primary', [{ x: 0, y: 0 }, { x: 100, y: 0 }]);
   assert.equal(road.extensions.smartRoad.mode, 'undivided');
   assert.equal(road.style.widthM, 12);
-  assert.equal(road.properties.oneway, 'no');
+  assert.equal(propertyView(road).oneway, 'no');
   assert.equal(validateProject(project).features[0].extensions.smartRoad.backwardWidth, 7);
   project.defaults.primary.smartRoadEnabled = false;
   const ordinary = addFeature(project, 'primary', [{ x: 0, y: 20 }, { x: 100, y: 20 }]);
@@ -49,7 +50,7 @@ for (const mode of ['undivided', 'divided', 'oneway'])
     assert.equal(road.extensions.smartRoad.mode, 'undivided');
     assert.equal(road.extensions.smartRoad.version, 2);
     assert.equal(road.style.widthM, 12);
-    assert.equal(road.properties.oneway, 'no');
+    assert.equal(propertyView(road).oneway, 'no');
   });
 
 test('loading a one-way smart road preserves its actual main carriageway', () => {
@@ -86,7 +87,7 @@ for (const mode of ['oneway', 'undivided'])
     assert.equal(source.extensions.smartRoad.enabled, true);
     assert.equal(source.nodes.length, 2);
     assert.equal(source.style.widthM, 8);
-    assert.equal(source.properties.oneway, 'no');
+    assert.equal(propertyView(source).oneway, 'no');
   });
 
 test('old secondary connector reads its physical width from the saved profile', () => {

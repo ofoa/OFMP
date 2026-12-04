@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 globalThis.crypto ??= webcrypto;
 import { createProject, addFeature } from '../../src/editor/model/model.js';
+import { propertyView } from '../../src/editor/model/properties.js';
 import { drawing } from '../../src/editor/render/render.js';
 import { roadDrawingPreview } from '../../src/smart-roads/ui/drawing-preview.js';
 import { drawingRoadProfile, roadProfile, applyRoadProfile } from '../../src/smart-roads/model/profile.js';
@@ -55,7 +56,7 @@ for (const oneway of ['yes', '-1'])
       { x: 800, y: 200 },
     ]);
     const profile = source.extensions.smartRoad;
-    assert.equal(source.properties.oneway, 'no');
+    assert.equal(propertyView(source).oneway, 'no');
     assert.equal(profile.mode, 'undivided');
     assert.equal(profile.forwardWidth, 12);
     assert.equal(profile.backwardWidth, 12);

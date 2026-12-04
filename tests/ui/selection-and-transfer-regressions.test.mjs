@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { createProject, addFeature } from '../../src/editor/model/model.js';
 import { transferObjects, copyObjects, pasteObjects } from '../../src/editor/geometry/object-edit.js';
+import { propertyView, setProperty } from '../../src/editor/model/properties.js';
 import { splitLineAt, disconnectLineAt } from '../../src/editor/geometry/geometry.js';
 import { featureInBox, featureInRegion } from '../../src/editor/geometry/rings.js';
 import { resolvedStyle } from '../../src/editor/model/style-resolver.js';
@@ -91,7 +92,7 @@ for (const paste of [false, true])
       );
       const objects = sourceSelected ? [source, ...children] : [children[0]];
       objects[0].name = 'Project road';
-      objects[0].properties.ref = 'A42';
+      setProperty(objects[0], 'ref', 'A42');
       const converted = paste
         ? pasteObjects(
             p,
@@ -105,10 +106,10 @@ for (const paste of [false, true])
         : transferObjects(p, objects, 'secondary', { preserveAttributes: true });
       assert.equal(converted.length, 1, 'one selected smart source converts to one ordinary path');
       assert.ok(!converted[0].extensions.smartRoad && !converted[0].extensions.smartPart);
-      assert.equal(converted[0].properties.oneway, '-1');
-      assert.equal(converted[0].properties.lanes, 3);
-      assert.equal(converted[0].properties.maxspeed, 60);
-      assert.equal(converted[0].properties.toll, 'yes');
+      assert.equal(propertyView(converted[0]).oneway, '-1');
+      assert.equal(propertyView(converted[0]).lanes, 3);
+      assert.equal(propertyView(converted[0]).maxspeed, 60);
+      assert.equal(propertyView(converted[0]).toll, 'yes');
       assert.equal(converted[0].style.widthM, 7);
       assert.equal(converted[0].style.startCap, 'butt');
       assert.equal(converted[0].style.endCap, 'square');
@@ -116,7 +117,7 @@ for (const paste of [false, true])
       assert.equal(converted[0].structure, 'tunnel');
       assert.equal(converted[0].level, -2);
       assert.equal(converted[0].name, 'Project road');
-      assert.equal(converted[0].properties.ref, 'A42');
+      assert.equal(propertyView(converted[0]).ref, 'A42');
       assert.equal(p.features.length, paste ? children.length + 2 : 1);
       if (paste) for (const feature of [source, ...children]) assert.ok(p.features.includes(feature));
     });

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 globalThis.crypto ??= webcrypto;
 import {  addFeature, validateProject } from "../../src/editor/model/model.js";
+import { serializeProject } from '../../src/editor/model/layered-schema.js';
 import { createPlanet } from "../../src/planet/project.js";
 import { EARTH, projectCoordinate, geographicCoordinate, earthLike, planetExtent } from "../../src/planet/coordinates.js";
 import { placementBox, importMap, cropMap, selectionBox } from "../../src/planet/transfer.js";
@@ -20,6 +21,110 @@ import { referencePoint } from '../../src/editor/geometry/reference-transform.js
 import { connectPaths } from '../../src/editor/geometry/connect-paths.js';
 import { recordScatterCoverage, scatterCoverage } from '../../src/editor/scatter/built-up.js';
 import { contains } from '../../src/editor/fill/geometry.js';
+
+test('planet save and reload keep atlas tags raw', () => {
+  const planet = createPlanet(), source = createProject();
+  source.extent = { width: 1000, height: 800 };
+  addFeature(source, 'street', [{ x: 0, y: 400 }, { x: 1000, y: 400 }]);
+  importMap(planet, source, placementBox(source, planet.extensions.planet, { longitude: 0, latitude: 0 }));
+  archivePlanetEdits(planet);
+
+  const text = serializeProject(planet);
+  assert.equal(text.includes('"osm:'), false);
+  const saved = JSON.parse(text);
+  const record = Object.values(saved.extensions.planetAtlas.features)[0];
+  assert.equal(record.tags.highway, 'residential');
+
+  const loaded = validateProject(saved);
+  const restored = Object.values(loaded.extensions.planetAtlas.features)[0];
+  assert.equal(restored.tags.highway, 'residential');
+});
+
+test('planet atlas authored osm: tags survive save, crop and writeback', () => {
+  const planet = createPlanet(), source = createProject();
+  source.extent = { width: 1000, height: 800 };
+  addFeature(source, 'street', [{ x: 0, y: 400 }, { x: 1000, y: 400 }], {
+    tags: { highway: 'residential', 'osm:legal': '1' },
+  });
+  const box = placementBox(source, planet.extensions.planet, { longitude: 0, latitude: 0 });
+  importMap(planet, source, box, false);
+  archivePlanetEdits(planet);
+
+  const atlasId = Object.keys(planet.extensions.planetAtlas.features).find(
+    (id) => planet.extensions.planetAtlas.features[id].tags?.['osm:legal'],
+  );
+  assert.ok(atlasId, 'imported atlas feature keeps the authored osm: key');
+
+  const loaded = validateProject(JSON.parse(serializeProject(planet)));
+  const atlas = loaded.extensions.planetAtlas.features[atlasId];
+  assert.equal(atlas.tags['osm:legal'], '1');
+  assert.equal(atlas.tags.highway, 'residential');
+
+  const window = planetWindow(loaded, box);
+  assert.ok(window.features.some((feature) => feature.tags?.['osm:legal']));
+
+  const crop = JSON.parse(serializeProject(cropMap(window, box)));
+  const cropWay = Object.values(crop.entities.osm.ways).find(
+    (way) => way.tags?.['osm:legal'],
+  );
+  assert.ok(cropWay, 'crop keeps the authored osm: key');
+  assert.equal(cropWay.tags.highway, 'residential');
+
+  const local = planetWindow(loaded, box, { local: true, detached: true });
+  local.extensions.planetOrigin = {
+    planet: structuredClone(loaded.extensions.planet),
+    box,
+    editMode: 'full-geometry',
+  };
+  replacePlanetArea(loaded, local, box);
+  const written = validateProject(JSON.parse(serializeProject(loaded)));
+  const writtenAtlas = written.extensions.planetAtlas.features[atlasId];
+  assert.equal(writtenAtlas.tags['osm:legal'], '1');
+  assert.equal(writtenAtlas.tags.highway, 'residential');
+});
+
+test('schemaVersion 5 planet files migrate to the layered format without touching the atlas', () => {
+  const planet = createPlanet(), source = createProject();
+  source.extent = { width: 1000, height: 800 };
+  addFeature(source, 'water', [
+    { x: 100, y: 100 }, { x: 300, y: 100 }, { x: 300, y: 300 }, { x: 100, y: 300 },
+  ]);
+  importMap(planet, source, placementBox(source, planet.extensions.planet, { longitude: 0, latitude: 0 }));
+  archivePlanetEdits(planet);
+
+  const layered = JSON.parse(serializeProject(planet));
+  const legacy = {
+    ...layered,
+    schemaVersion: 5,
+    nodes: {},
+    features: [],
+    references: [],
+    relations: [],
+    styles: layered.render.layers.styles,
+    defaults: layered.domain.defaults,
+  };
+  delete legacy.dataModelVersion;
+  delete legacy.entities;
+  delete legacy.domain;
+  delete legacy.render;
+
+  const migrated = validateProject(legacy);
+  const before = layered.extensions.planetAtlas;
+  const atlas = migrated.extensions.planetAtlas;
+  assert.equal(migrated.coordinateSystem.type, 'planet');
+  assert.deepEqual(
+    [Object.keys(atlas.nodes).length, Object.keys(atlas.features).length, Object.keys(atlas.tiles).length],
+    [Object.keys(before.nodes).length, Object.keys(before.features).length, Object.keys(before.tiles).length],
+  );
+
+  const saved = JSON.parse(serializeProject(migrated));
+  assert.equal(saved.schemaVersion, 6);
+  assert.equal(saved.dataModelVersion, 2);
+  const savedTags = Object.values(saved.extensions.planetAtlas.features)
+    .flatMap((feature) => Object.keys(feature.tags || {}));
+  assert.deepEqual(savedTags.filter((key) => key.startsWith('osm:')), []);
+  assert.equal(JSON.stringify(saved).includes('"osm:osm:'), false);
+});
 
 test('facility coverage survives dateline import, overlapping local edits, reset and extraction', () => {
   const globe = createPlanet(), source = createProject(), body = globe.extensions.planet;
@@ -98,6 +203,25 @@ test('north and south polar views use the same eastward screen direction', () =>
     assert.ok(Math.abs(round.latitude - (editorProjection === 'north' ? 70 : -70)) < 1e-8);
     assert.ok(Math.abs(zero.x - center) < 1e-8 || Number.isFinite(zero.x));
   }
+});
+
+test('dateline-split planet features keep authored osm: tags through save and reload', () => {
+  const planet = createPlanet(), source = createProject();
+  source.extent = { width: 1000, height: 800 };
+  addFeature(source, 'street', [{ x: 0, y: 400 }, { x: 1000, y: 400 }], {
+    tags: { highway: 'residential', 'osm:legal': '1' },
+  });
+  const box = placementBox(source, planet.extensions.planet, { longitude: 180, latitude: 0 });
+  importMap(planet, source, box);
+  assert.equal(planet.features.length, 2);
+  assert.ok(planet.features.every((feature) => feature.tags?.['osm:legal'] === '1'));
+  archivePlanetEdits(planet);
+
+  const loaded = validateProject(JSON.parse(serializeProject(planet)));
+  const records = Object.values(loaded.extensions.planetAtlas.features);
+  assert.equal(records.length, 2);
+  assert.ok(records.every((record) => record.tags?.['osm:legal'] === '1'));
+  assert.ok(records.every((record) => record.tags?.highway === 'residential'));
 });
 
 test('planet bottom-map order controls both sidebar order and render stacking order', () => {

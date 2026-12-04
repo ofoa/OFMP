@@ -1,7 +1,8 @@
 import { canvasColor } from '../model/style-theme.js';
 import { areaIconAnchor, areaIconVisible } from './area-icon.js';
 import { embeddedSvg } from './svg-embed.js';
-import {styleLayoutScale} from './style-zoom.js';
+import { styleLayoutScale } from './style-zoom.js';
+import { renderFields } from './entry.js';
 import {withDisplayZoom}from '../state/display-zoom.js';
 import {sharedOutlinePlan}from'./shared-outline.js';
 import {areaOutlinePaths}from'./area-outline.js';
@@ -17,6 +18,7 @@ import { mapSymbol } from './map-symbols.js';
 import { linePatternMarkup, visibleLineRange } from './line-pattern.js';
 import { compareGrade, structureRank, paintStructure, paintClass, preparedPaintOrder } from '../geometry/paint-order.js';
 import { rings } from '../geometry/rings.js';
+import { isAreaRing } from '../geometry/stitch.js';
 import { junctions } from './junctions.js';
 import { roadPaintOrder } from '../state/settings.js';
 import { category } from '../model/model.js';
@@ -104,7 +106,7 @@ function pathData(p, f) {
     .map(
       (ids) =>
         ids.map((id, i) => pathPoint(p.nodes[id], i)).join(' ') +
-        (f.geometry === 'polygon' ? ' Z' : ''),
+        (isAreaRing(f) ? ' Z' : ''),
     )
     .join(' ');
   paths?.set(key, path);
@@ -126,7 +128,7 @@ function patternBody(value, color) {
     .replace(/currentColor/gi, color);
   return body;
 }
-function fillPatternDefinition(style, id, color, scale=1) {
+export function fillPatternDefinition(style, id, color, scale=1) {
   const value = style?.fillPattern;
   if (!value) return null;
   const p = typeof value === 'string' ? { type: 'svg', svg: value } : value;
@@ -215,7 +217,7 @@ function pieces(p, f) {
       internalStart: a > 0,
       internalEnd: b < f.nodes.length - 1,
       style: {
-        ...f.style,
+        ...renderFields(p, f).style,
         ...(a > 0 ? { startCap: 'butt' } : {}),
         ...(b < f.nodes.length - 1 ? { endCap: 'butt' } : {}),
       },
@@ -691,6 +693,7 @@ function drawProject(
     paintViewport = null,
     appendingPoints = false,
     flushSmartDraftEnds = false,
+    administrativeBoundaryNames = false,
   } = {},
 ) {
   const originalVisible = visible;
@@ -703,7 +706,8 @@ function drawProject(
   };
   const closedRoad = (f) => road(f) && f.nodes?.length > 2 && f.nodes[0] === f.nodes.at(-1);
   const engine = cache || new VectorTileCache();
-  const sourceTile = engine.sourceView(p, revision, layoutScale, viewport, originalVisible, labelDraft);
+  const renderOptions = { administrativeBoundaryNames };
+  const sourceTile = engine.sourceView(p, revision, layoutScale, viewport, originalVisible, labelDraft, renderOptions);
   if (onStage) onStage('source', performance.now());
   // Text entry changes only one visible feature, not the identity of the
   // source project. Keep its spatial/SVG indexes and clone the visible slice.
@@ -743,7 +747,7 @@ function drawProject(
   framePaths.widths = new WeakMap();
   if (onStage) onStage('smart', performance.now());
   visible = (f) => originalVisible(p.smartParents?.get(f.extensions?.smartPart?.parent) || f);
-  const labelKey = `${sourceTile.key}:${layoutScale}:${labels}`;
+  const labelKey = `${sourceTile.key}:${layoutScale}:${labels}:${administrativeBoundaryNames ? 1 : 0}`;
   const labelCache = engine.retainedLabels;
   const append = engine.pointAppend;
   // Icon-only appends don't enter text collision layout. Reuse the exact
@@ -751,7 +755,7 @@ function drawProject(
   const retainedLabels = appendingPoints && !labelDraft && append?.project === owner &&
     append.revision === revision && append.fromRevision === labelCache?.revision &&
     labelCache.owner === owner && labelCache.key === labelKey ? labelCache.decorations : null;
-  const entry = engine.layout(p, `${revision}:${sourceTile.key}`, layoutScale, visible, sourceTile.bounds, labels, retainedLabels),
+  const entry = engine.layout(p, `${revision}:${sourceTile.key}`, layoutScale, visible, sourceTile.bounds, labels, retainedLabels, renderOptions),
     queried = engine.query(entry, viewport, arrows ? scale : 0);
   // Ordinary source tiles share immutable world coordinates in a worker
   // snapshot. Their paths and terminals can outlive a tile or zoom level.

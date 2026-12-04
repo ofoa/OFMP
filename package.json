@@ -40,6 +40,8 @@
     "test:planet-complex": "electron scripts/desktop/desktop-planet-complex-map.cjs",
     "test:planet-import": "electron scripts/desktop/desktop-planet-complex-map.cjs --import-only",
     "test:editor-entry-audit": "electron scripts/desktop/desktop-editor-entry-audit.cjs",
+    "test:inspector-layout": "electron scripts/desktop/desktop-inspector-layout.cjs",
+    "test:history-delta": "electron scripts/desktop/desktop-history-delta.cjs",
     "test:text-search-orthogonal": "electron scripts/desktop/desktop-text-search-orthogonal.cjs",
     "test:planet-workspace": "electron scripts/desktop/desktop-planet-workspace-audit.cjs",
     "test:planet-assets": "electron scripts/desktop/desktop-planet-assets.cjs",

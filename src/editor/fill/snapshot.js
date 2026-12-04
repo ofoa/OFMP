@@ -9,6 +9,11 @@ import { buildingUse } from '../scatter/context-geometry.js';
 import { drivingSide } from '../model/driving-side.js';
 import { isAdministrativeBoundary } from '../model/administrative-semantics.js';
 import { RAIL_TRANSFER_POINTS } from '../scatter/bus.js';
+import { read } from '../entities/tag-keys.js';
+import { resolveField, freeTag } from '../model/properties.js';
+
+const fieldOf = (feature, key) =>
+  resolveField(feature.category, key) || freeTag(key);
 
 // Send geometry and physical widths once per content revision, never project
 // images, atlas blocks, history or style packs on every mouse movement.
@@ -89,17 +94,17 @@ function prepareFillSnapshot(project, revision = 0, scale = 1, excludedIds = [])
       kinds,
       levels,
       level: f.level ?? 0,
-      roundabout: f.properties?.junction === 'roundabout' || f.tags?.junction === 'roundabout',
+      roundabout: read(f, freeTag('junction')) === 'roundabout',
       ...(['road', 'path'].includes(role)
         ? {
-            oneway: f.properties?.oneway ?? f.tags?.oneway ?? 'no',
-            name: f.name || f.tags?.name || '',
-            ref: f.properties?.ref || f.tags?.ref || '',
+            oneway: read(f, fieldOf(f, 'oneway')) || 'no',
+            name: f.name || read(f, freeTag('name')) || '',
+            ref: read(f, fieldOf(f, 'ref')) || '',
             drivingSide: drivingSide(project, f),
-            access: f.properties?.access || f.tags?.access || 'yes',
-            motorroad: f.properties?.motorroad || f.tags?.motorroad || 'no',
-            indoor: f.properties?.indoor || f.tags?.indoor || 'no',
-            location: f.properties?.location || f.tags?.location || 'surface',
+            access: read(f, fieldOf(f, 'access')) || 'yes',
+            motorroad: read(f, freeTag('motorroad')) || 'no',
+            indoor: read(f, freeTag('indoor')) || 'no',
+            location: read(f, freeTag('location')) || 'surface',
           }
         : {}),
       ...(role === 'building' ? { hostUse: buildingUse(f) } : {}),

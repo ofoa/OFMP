@@ -95,7 +95,7 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     await click('#engineeringCancel'); await input.key('q');
     assert.equal(await run("document.getElementById('engineeringQuick-radiusStep').value"),'');
     await click('#engineeringCancel');
-    await run('window.defaultsFixture=JSON.parse(JSON.stringify(defaultsFixture));__ofmpLoadProjectForTest(defaultsFixture)');
+    await run('(async()=>{window.defaultsFixture=await __ofmpLoadProjectForTest(__ofmpSaveProjectForTest())})()');
     await input.key('q'); assert.equal(await run("document.getElementById('engineeringQuick-radiusStep').value"),'');
     for (const language of ['zh-CN','en']) {
       await run(`import('./src/editor/ui/i18n.js').then(m=>m.setLocale('${language}'))`);
@@ -122,7 +122,7 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     await type('#railwayRadiusStep','');
     assert.equal(await run("document.getElementById('railwayPreset').value"),'custom');
     await input.key('Escape');
-    await run('window.defaultsFixture=JSON.parse(JSON.stringify(defaultsFixture));__ofmpLoadProjectForTest(defaultsFixture)');
+    await run('(async()=>{window.defaultsFixture=await __ofmpLoadProjectForTest(__ofmpSaveProjectForTest())})()');
     await input.click(await at(350,500)); await input.key('h');
     await until("!!document.getElementById('railwayRadiusStep')");
     assert.equal(await run("document.getElementById('railwayRadiusStep').value"),'');

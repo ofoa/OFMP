@@ -3,19 +3,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { mkdtemp, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createProject, addFeature, validateProject, removeFeature, removeFeatures } from "../../src/editor/model/model.js";
 import { booleanPreview, xorParts, applyAreaResult, applyAreaParts, holePreview } from "../../src/editor/geometry/area-operations.js";
 import { containsPoint, ringPoints, featureInBox, featureInRegion } from "../../src/editor/geometry/rings.js";
 import { pointInPolygon, polygonArea } from "../../src/editor/geometry/line-math.js";
+import { osmTagObject } from "../../src/editor/entities/tag-keys.js";
 import { simplifyPreview, applySimplification,
   simplifyPolylinePoints } from "../../src/editor/geometry/simplify.js";
 import { inspectMap } from "../../src/editor/validation/map-check.js";
 import { HistoryCodec } from "../../src/editor/state/history-codec.js";
 import { copyObjects, pasteObjects, moveObjects, transferObjects } from "../../src/editor/geometry/object-edit.js";
 import { drawing } from "../../src/editor/render/render.js";
+import { relationAreaFeature } from "../../src/editor/relation/multipolygon.js";
 import { dragSnap } from "../../src/editor/geometry/drag-snap.js";
 import { ZoomLevels, DEFAULT_SETTINGS, validateSettings } from "../../src/editor/state/settings.js";
 import { VectorTileCache, arrowLayout } from "../../src/editor/render/tiles.js";
@@ -23,7 +25,7 @@ import { DynamicBoundsIndex } from "../../src/editor/render/bounds-index.js";
 import { addBridgeSpan } from "../../src/editor/geometry/bridges.js";
 import { nodeWindow } from "../../src/editor/geometry/node-window.js";
 import { materializeSVG } from "../../src/editor/import/svg-source.js";
-import { setProperty } from "../../src/editor/model/properties.js";
+import { propertyView, setProperty } from "../../src/editor/model/properties.js";
 import { deriveSmartProject } from "../../src/smart-roads/model/derived-project.js";
 import { detachRoadPart } from "../../src/smart-roads/model/detach-part.js";
 globalThis.crypto ??= webcrypto;
@@ -37,7 +39,7 @@ test('lane counts round while place objects retain fractional display thresholds
   const project = createProject();
   const road = addFeature(project, 'street', pts([0, 0], [20, 0]));
   setProperty(road, 'lanes', '2.6');
-  assert.equal(road.properties.lanes, 3);
+  assert.equal(propertyView(road).lanes, 3);
   const label = addFeature(project, 'label_village', pts([10, 10]));
   assert.equal(label.label.template, 'village');
   assert.equal(resolvedTextStyle(project, label, 14).sizePx, 13);
@@ -99,30 +101,49 @@ test('boolean union, difference, intersection and xor preserve exact areas', () 
   ])
     assert.equal(area(booleanPreview(p, [a.id, b.id], op)), expected);
 });
-test('holes remain real empty geometry through save, selection, copy and move', () => {
+test('multipolygon holes remain real member geometry through save, selection, copy and move', () => {
   const p = createProject(),
     a = addFeature(p, 'water', rect(0, 0, 100, 100), { name: '湖', properties: { notes: '保留' } }),
     b = addFeature(p, 'water', rect(20, 20, 40, 40));
   const [f] = applyAreaResult(p, [a.id, b.id], booleanPreview(p, [a.id, b.id], 'difference'), {
     preserveIds: [b.id],
   });
-  assert.equal(f.name, '湖');
+  const relation = p.relations.find((item) => osmTagObject(item.tags).type === 'multipolygon');
+  assert.ok(relation);
+  assert.equal(relation.name, '湖');
+  assert.equal(relation.category, 'water');
+  assert.equal(f.category, 'relation_part');
   assert.ok(p.features.some((feature) => feature.id === b.id), '相减面应保留为独立对象');
-  assert.equal(f.holes.length, 1);
-  assert.equal(containsPoint(p, f, { x: 30, y: 30 }), false);
-  assert.equal(containsPoint(p, f, { x: 10, y: 10 }), true);
-  assert.equal(featureInBox(p, f, { x: 25, y: 25, x2: 35, y2: 35 }), false);
+  assert.equal(f.holes.length, 0);
+  const innerId = relation.members.find((member) => member.role === 'inner').ref;
+  const inner = p.features.find((feature) => feature.id === innerId);
+  assert.ok(inner);
+  assert.equal(inner.category, 'relation_part');
+  const areaFeature = relationAreaFeature(p, relation);
+  assert.equal(areaFeature.holes.length, 1);
+  assert.equal(containsPoint(p, areaFeature, { x: 30, y: 30 }), false);
+  assert.equal(containsPoint(p, areaFeature, { x: 10, y: 10 }), true);
+  assert.equal(featureInBox(p, areaFeature, { x: 25, y: 25, x2: 35, y2: 35 }), false);
   assert.match(drawing(p), /fill-rule="evenodd"/);
-  assert.equal(validateProject(JSON.parse(JSON.stringify(p))).features.find((feature) => feature.id === f.id).holes.length, 1);
-  const payload = copyObjects(p, [f.id]);
-  const [copy] = pasteObjects(p, payload, { x: 0, y: 0 });
-  assert.ok(copy.holes[0].every((id) => !f.holes[0].includes(id)));
-  const original = structuredClone(ringPoints(p, f));
-  moveObjects(p, [copy.id], { x: 200, y: 0 });
-  assert.deepEqual(ringPoints(p, f), original);
-  assert.equal(ringPoints(p, copy)[1][0].x, original[1][0].x + 200);
-  removeFeature(p, copy.id);
-  assert.ok(f.holes[0].every((id) => p.nodes[id]));
+  const saved = validateProject(JSON.parse(JSON.stringify(p)));
+  assert.equal(Object.values(saved.entities.osm.ways).some((way) => way.holes !== undefined), false);
+  assert.equal(saved.relations.find((item) => item.id === relation.id).members.length, 2);
+
+  const memberIds = relation.members.map((member) => member.ref);
+  const copies = pasteObjects(p, copyObjects(p, memberIds), { x: 0, y: 0 });
+  const copiedIds = new Set(copies.map((copy) => copy.id));
+  const copiedRelation = p.relations.find((item) =>
+    item.id !== relation.id && osmTagObject(item.tags).type === 'multipolygon' &&
+    item.members.every((member) => copiedIds.has(member.ref)));
+  assert.ok(copiedRelation);
+  assert.deepEqual(copiedRelation.members.map((member) => member.role).sort(), ['inner', 'outer']);
+  assert.ok(copies.every((copy) => copy.holes.length === 0));
+  const original = structuredClone(ringPoints(p, areaFeature));
+  moveObjects(p, [...copiedIds], { x: 200, y: 0 });
+  assert.deepEqual(ringPoints(p, relationAreaFeature(p, relation)), original);
+  assert.equal(ringPoints(p, relationAreaFeature(p, copiedRelation))[1][0].x, original[1][0].x + 200);
+  removeFeatures(p, [...copiedIds]);
+  assert.ok(inner.nodes.every((id) => p.nodes[id]));
 });
 
 test('freehand selection follows the lasso boundary and preserves scope semantics', () => {
@@ -160,12 +181,13 @@ test('xor preserves each input face layer instead of assigning both pieces to th
   assert.deepEqual(new Set(copies.map((feature) => feature.category)), new Set(['water', 'park']));
   assert.ok(!p.features.some((feature) => feature.id === a.id && feature !== copies.find((item) => item.id === a.id)));
 });
-test('a hole cannot touch or cut outside the outer boundary', () => {
+test('a drawn ring becomes a hole or a disconnected outer without crossing boundaries', () => {
   const p = createProject(),
     f = addFeature(p, 'water', rect(0, 0, 100, 100));
-  assert.equal(holePreview(p, f, rect(20, 20, 10, 10))[0].length, 2);
+  assert.doesNotThrow(() => holePreview(p, f, rect(20, 20, 10, 10)));
   assert.throws(() => holePreview(p, f, rect(-10, 0, 50, 50)));
-  assert.throws(() => holePreview(p, f, rect(200, 200, 10, 10)));
+  assert.throws(() => holePreview(p, f, rect(0, 0, 10, 10)));
+  assert.doesNotThrow(() => holePreview(p, f, rect(200, 200, 10, 10)));
 });
 test('disconnected results inherit metadata, while keeping originals is non-destructive', () => {
   const p = createProject(),
@@ -341,6 +363,99 @@ test('desktop history and named snapshots survive restart with one shared image 
     await rm(dir, { recursive: true, force: true });
   }
 });
+test('history asset ids stay scoped to one project across a planet/local restart', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ofmp-history-scope-'));
+  try {
+    const texture = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256">' +
+      'x'.repeat(4096) + '</svg>';
+    const projectWithWood = (name) => {
+      const p = createProject();
+      p.name = name;
+      p.relations.push({
+        id: 'wood-relation',
+        type: 'multipolygon',
+        tags: { type: 'multipolygon', natural: 'wood' },
+        members: [],
+        style: {
+          color: '#add19e',
+          fillPattern: { type: 'svg', width: 256, height: 256, svg: texture },
+        },
+      });
+      return p;
+    };
+    const planet = projectWithWood('星球');
+    const local = projectWithWood('局部');
+    local.id = crypto.randomUUID();
+
+    // 会话一：星球只拍了基线快照但没有落盘；局部先持久化并拿到自己的票号。
+    const codec = new HistoryCodec();
+    const planetBaseline = codec.capture(planet);
+    const planetTextureId = [...codec.assets.entries()]
+      .find(([, value]) => value === texture)?.[0];
+    assert.ok(planetTextureId, '历史捕获应把长纹理字符串 intern 成资产');
+    const localBaseline = codec.capture(local);
+    const localTextureId = [...codec.assets.entries()]
+      .filter(([id, value]) => id !== planetTextureId && value === texture)
+      .map(([id]) => id)[0];
+    assert.ok(localTextureId, '局部项目必须得到属于自己历史目录的资产票号');
+    assert.notEqual(localTextureId, planetTextureId, '跨项目不能复用资产票号');
+    const store = createVersions(dir);
+    const localAssets = codec.unsent();
+    await store.saveHistory({
+      id: local.id, current: localBaseline, past: [], future: [], assets: localAssets,
+    });
+    codec.acknowledge(Object.keys(localAssets));
+    // 返回星球后写回局部内容，星球再次 capture，仍使用星球自己的票号空间。
+    planet.name = '星球写回后';
+    const planetReturned = codec.capture(planet);
+    const planetReturnedTextureId = [...codec.assets.entries()]
+      .filter(([id, value]) => value === texture && id !== planetTextureId && id !== localTextureId)
+      .map(([id]) => id)[0];
+    assert.ok(planetReturnedTextureId, '返回星球后重新建立自己的资产票号');
+    const planetAssets = codec.unsent();
+    await store.saveHistory({
+      id: planet.id, current: planetReturned, past: [], future: [], assets: planetAssets,
+    });
+    codec.acknowledge(Object.keys(planetAssets));
+    await store.flush();
+
+    const { referencedAssetIds } = require('../../electron/history-assets.cjs');
+    const localIndex = JSON.parse(await readFile(path.join(dir, local.id, 'assets.json'), 'utf8'));
+    const planetIndex = JSON.parse(await readFile(path.join(dir, planet.id, 'assets.json'), 'utf8'));
+    assert.ok(localIndex[localTextureId], '局部项目应把纹理资产写入自己的仓库');
+    assert.ok(planetIndex[planetReturnedTextureId], '第一次会话后星球仓库应包含自己历史引用的纹理资产');
+    assert.deepEqual(
+      [...referencedAssetIds(planetReturned)].filter((id) => !planetIndex[id]),
+      [],
+      '第一次会话不应把星球历史写成引用缺失资产的状态',
+    );
+
+    // 会话二：新 codec + 新 versions 实例，只加载各自目录的资产。
+    const reopened = createVersions(dir);
+    const planetSaved = await reopened.loadHistory(planet.id, true);
+    const planetReferenced = referencedAssetIds(planetSaved.current);
+    assert.ok(planetSaved.assets[planetReturnedTextureId], '第二次会话应加载星球自己的纹理资产');
+    assert.deepEqual(
+      [...planetReferenced].filter((id) => !(id in planetSaved.assets)),
+      [],
+      '第二次会话星球历史引用资产数应与实际加载数一致',
+    );
+    const restored = new HistoryCodec();
+    restored.import(planetSaved.assets);
+    assert.doesNotThrow(() => restored.restore(planetSaved.current));
+
+    const localSaved = await reopened.loadHistory(local.id, true);
+    const localReferenced = referencedAssetIds(localSaved.current);
+    assert.ok(localSaved.assets[localTextureId], '第二次会话应加载局部项目自己的纹理资产');
+    assert.deepEqual(
+      [...localReferenced].filter((id) => !(id in localSaved.assets)),
+      [],
+      '第二次会话局部历史引用资产数应与实际加载数一致',
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 test('object drag anchors snap only to compatible unselected objects', () => {
   const p = createProject(),
     a = addFeature(p, 'street', pts([0, 0], [100, 0])),
@@ -387,12 +502,12 @@ test('point label offset stays constant in screen pixels between layout rebuilds
 test('walking routes do not receive driving arrows by default, explicit direction survives', () => {
   const p = createProject();
   for (const id of ['pedestrian', 'footway', 'path', 'steps', 'bridleway'])
-    assert.equal(addFeature(p, id, pts([0, 0], [100, 0])).properties.oneway, '');
+    assert.equal(propertyView(addFeature(p, id, pts([0, 0], [100, 0]))).oneway, '');
   assert.equal(
-    addFeature(p, 'footway', pts([0, 0], [100, 0]), { properties: { oneway: 'yes' } }).properties.oneway,
+    propertyView(addFeature(p, 'footway', pts([0, 0], [100, 0]), { properties: { oneway: 'yes' } })).oneway,
     'yes',
   );
-  assert.equal(addFeature(p, 'street', pts([0, 0], [100, 0])).properties.oneway, 'no');
+  assert.equal(propertyView(addFeature(p, 'street', pts([0, 0], [100, 0]))).oneway, 'no');
 });
 test('a zero-fill operand combines as an empty area', () => {
   const p = createProject(),

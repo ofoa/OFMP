@@ -13,7 +13,7 @@ import { prepareAffineSelection, applyAffineSelection } from "../../src/editor/g
 import { connectSmartRoadCrossings } from '../../src/smart-roads/model/smart-topology.js';
 import { expectedMemberPath, reflowSmartRoadMembers } from '../../src/smart-roads/model/member-reflow.js';
 import { nearestOnPoints, measure } from '../../src/editor/geometry/line-math.js';
-import { reverseDirection } from '../../src/editor/model/properties.js';
+import { propertyView, reverseDirection } from '../../src/editor/model/properties.js';
 import { reverseSmartMember } from '../../src/smart-roads/model/member-reflow.js';
 import { captureGeneratedMemberNodes } from '../../src/smart-roads/model/manual-sections.js';
 globalThis.crypto ??= webcrypto;
@@ -109,13 +109,13 @@ test('releasing an automatic end copies shared coordinates and retains bridge/tu
  const other=addFeature(p,'street',[point,{x:point.x+40,y:point.y+80}],{extensions:{smartRoad:{enabled:false}}});
  other.nodes[0]=old;
  child.spans=[{id:'kept-bridge',kind:'bridge',level:1,from:child.nodes[0],to:old}];
- child.name='Keep member name';const style=structuredClone(child.style),properties=structuredClone(child.properties);
+ child.name='Keep member name';const style=structuredClone(child.style),properties=structuredClone(propertyView(child));
  appendContinuation(p,f,[{x:200,y:0},{x:320,y:30}]);
  assert.deepEqual(p.nodes[old],point,'a shared external road coordinate cannot move with the released member');
  assert.equal(other.nodes[0],old);
  assert.equal(child.spans[0].id,'kept-bridge');assert.equal(child.spans[0].kind,'bridge');assert.equal(child.spans[0].level,1);
  assert.ok(child.nodes.includes(child.spans[0].to));assert.notEqual(child.spans[0].to,old);
- assert.equal(child.name,'Keep member name');assert.deepEqual(child.style,style);assert.deepEqual(child.properties,properties);
+ assert.equal(child.name,'Keep member name');assert.deepEqual(child.style,style);assert.deepEqual(propertyView(child),properties);
  validateProject(p);
 });
 

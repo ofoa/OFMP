@@ -7,6 +7,7 @@ import { shortcutLabel } from './operation-hints.js';
 import { propertyTabs } from '../../smart-roads/ui/property-tabs.js';
 import { autoSimplifyControls } from './simplify-controls.js';
 import { connectionSelection, materializeConnectionSelection } from '../geometry/connection-selection.js';
+import { read } from '../entities/tag-keys.js';
 import {
   addConnectors,
   addRoundabout,
@@ -336,7 +337,7 @@ export function installRoadJunctionTools({
     if (mode !== 'road-roundabout') {
       const target = hitRoad(cursor);
       if (target && !getSelected().includes(target.id)) {
-        if (!target.extensions?.smartRoad?.enabled && !['yes', '-1'].includes(target.properties?.oneway))
+        if (!target.extensions?.smartRoad?.enabled && !['yes', '-1'].includes(read(target, { kind: 'tag', key: 'oneway', defaultValue: 'no' })))
           return notify('接入和渠化只接受单向道路');
         const ids = [...getSelected(), target.id];
         select(ids);

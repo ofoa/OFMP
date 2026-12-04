@@ -7,18 +7,17 @@ import { setAdminRelation } from "../../src/editor/model/administrative-boundari
 import { stylePreset } from "../../src/editor/model/style-resource.js";
 import {
   applyStyleBundle,
-  styleBundle,
   validateStyleBundle,
 } from "../../src/editor/model/style-io.js";
-import { labelLayout } from "../../src/editor/render/tiles.js";
+import { labelLayout, VectorTileCache } from "../../src/editor/render/tiles.js";
 import { drawing } from "../../src/editor/render/render.js";
-import {
-  resolvedStyle,
-  resolvedTextStyle,
-} from "../../src/editor/model/style-resolver.js";
-import { applyLayerStyleEdit } from "../../src/editor/model/layer-style-edit.js";
+import { resolvedStyle } from "../../src/editor/model/style-resolver.js";
 
-test("legacy disabled boundary-name placeholders upgrade on first relationship, while an explicit opt-out survives", () => {
+const administrativeNames = { administrativeBoundaryNames: true };
+const administrativeLayout = (p, features, scale) =>
+  labelLayout(p, features, scale, null, null, administrativeNames);
+
+test("administrative relation names are transient and never mutate layer style", () => {
   const p = createProject(),
     edge = addFeature(p, "boundary_state", [
       { x: 0, y: 0 },
@@ -30,15 +29,22 @@ test("legacy disabled boundary-name placeholders upgrade on first relationship, 
   p.styles.boundary_state.label = { opacity: 0, minZoom: 0 };
   for (const range of p.extensions.display.styleRanges.boundary_state)
     range.style.label = { opacity: 0, minZoom: 0 };
+  const stylesBefore = structuredClone(p.styles);
+  const rangesBefore = structuredClone(p.extensions.display.styleRanges);
   setAdminRelation(p, place, edge, true);
-  assert.equal(p.styles.boundary_state.label.boundaryNames, true);
-  assert.notEqual(p.styles.boundary_state.label.opacity, 0);
-  assert.ok(labelLayout(p, [edge], 2 ** 15 / 156543.033928).length);
-  p.styles.boundary_state.label.boundaryNames = false;
-  for (const range of p.extensions.display.styleRanges.boundary_state)
-    range.style.label.boundaryNames = false;
-  setAdminRelation(p, place, edge, true);
-  assert.equal(labelLayout(p, [edge], 2 ** 15 / 156543.033928).length, 0);
+  assert.deepEqual(p.styles, stylesBefore);
+  assert.deepEqual(p.extensions.display.styleRanges, rangesBefore);
+  const s = 2 ** 15 / 156543.033928;
+  assert.equal(labelLayout(p, [edge], s).length, 0);
+  assert.ok(administrativeLayout(p, [edge], s).length);
+
+  const cache = new VectorTileCache();
+  const viewport = { x: -100, y: -200, w: 4300, h: 500, x2: 4200, y2: 300 };
+  const shown = drawing(p, { scale: s, labels: true, references: false, cache, revision: 1,
+    viewport, ...administrativeNames });
+  assert.match(shown, /data-admin-boundary-label=/);
+  const hidden = drawing(p, { scale: s, labels: true, references: false, cache, revision: 1, viewport });
+  assert.doesNotMatch(hidden, /data-admin-boundary-label=/);
 });
 
 for (const preset of ["osm", "gray", "dark"])
@@ -53,10 +59,12 @@ for (const preset of ["osm", "gray", "dark"])
         name: "甲省",
       }),
       b = addFeature(p, "label_state", [{ x: 800, y: 600 }], { name: "乙省" });
+    const stylesBefore = structuredClone(p.styles);
     setAdminRelation(p, a, edge, true);
     setAdminRelation(p, b, edge, true);
+    assert.deepEqual(p.styles, stylesBefore);
     const s = 2 ** 15 / 156543.033928;
-    const marks = labelLayout(p, [edge], s);
+    const marks = administrativeLayout(p, [edge], s);
     assert.deepEqual(
       new Set(marks.map((m) => m.name)),
       new Set(["甲省", "乙省"]),
@@ -70,13 +78,8 @@ for (const preset of ["osm", "gray", "dark"])
     assert.ok(Math.min(...ys) < 400 && Math.max(...ys) > 400);
     const stations=marks.map(m=>(m.points[0].x+m.points.at(-1).x)/2);
     assert.ok(Math.max(...stations)-Math.min(...stations)<1e-6,'the two side names form one aligned pair');
-    const svg = drawing(p, { scale: s, labels: true, references: false });
+    const svg = drawing(p, { scale: s, labels: true, references: false, ...administrativeNames });
     assert.match(svg, /data-admin-boundary-label=/);
-    assert.equal(
-      validateStyleBundle(styleBundle(p)).styles.boundary_state.label
-        .boundaryNames,
-      true,
-    );
   });
 test("administrative line text rejects invalid options during style import", () => {
   const b = stylePreset("osm");
@@ -94,33 +97,24 @@ test("a relation name update invalidates ordinary tile labels without requiring 
     });
   setAdminRelation(p, place, edge, true);
   const s = 2 ** 15 / 156543.033928;
-  assert.ok(labelLayout(p, [edge], s).some((m) => m.name === "旧名称"));
+  assert.ok(administrativeLayout(p, [edge], s).some((m) => m.name === "旧名称"));
   place.name = "新名称";
-  assert.ok(labelLayout(p, [edge], s).some((m) => m.name === "新名称"));
+  assert.ok(administrativeLayout(p, [edge], s).some((m) => m.name === "新名称"));
   setAdminRelation(p, place, edge, false);
-  assert.equal(labelLayout(p, [edge], s).length, 0);
+  assert.equal(administrativeLayout(p, [edge], s).length, 0);
 });
-test("a real layer text edit survives missing ephemeral baselines without flattening unrelated zoom typography", () => {
+test("a legacy boundaryNames field cannot enable administrative names in the ordinary map", () => {
   const p = createProject(),
     edge = addFeature(p, "boundary_local", [
       { x: 0, y: 0 },
       { x: 4000, y: 0 },
-    ]);
-  p.extensions.display = { ...p.extensions.display };
-  const style = structuredClone(p.styles.boundary_local);
-  style.label.boundaryNames = false;
-  applyLayerStyleEdit(p, "boundary_local", {
-    style,
-    styleRanges: p.extensions.display.styleRanges.boundary_local,
-    minZoom: 12,
-    maxZoom: null,
-    policies: p.extensions.stylePolicies.boundary_local,
-  });
-  assert.equal(resolvedTextStyle(p, edge, 18).boundaryNames, false);
-  assert.deepEqual(
-    p.extensions.display.styleLabelOverridesByLayer.boundary_local,
-    ["boundaryNames"],
-  );
+    ]),
+    place = addFeature(p, "label_town", [{ x: 100, y: 100 }], { name: "旧文件地名" });
+  p.styles.boundary_local.label = { ...p.styles.boundary_local.label, boundaryNames: true };
+  setAdminRelation(p, place, edge, true);
+  const s = 2 ** 15 / 156543.033928;
+  assert.equal(labelLayout(p, [edge], s).length, 0);
+  assert.ok(administrativeLayout(p, [edge], s).length);
 });
 for (const preset of ["gray", "dark"])
   test(`${preset}: administrative paint matches its label across ground/bridge/tunnel and all zoom overrides`, () => {

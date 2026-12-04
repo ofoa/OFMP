@@ -170,6 +170,18 @@ body :is(input[type='number'])::-webkit-outer-spin-button {
 .workspace aside :is(.property-tabs, .transform-tabs) button:hover { background: var(--studio-panel, #222a30); color: var(--ui-field-text); }
 .workspace aside :is(.property-tabs, .transform-tabs) button.active,
 .workspace aside :is(.property-tabs, .transform-tabs) button.active:hover { background: var(--studio-panel, #222a30); border-bottom-color: #57b68c; color: var(--ui-field-text); }
+.workspace aside .property-tab-badge {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 2px 0 auto;
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: var(--relation-color, #d67718);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
 .workspace aside .property-tab-pane {
   margin-top: var(--ui-space-sm);
   padding-top: 0;
@@ -311,6 +323,42 @@ body :is(input[type='number'])::-webkit-outer-spin-button {
 .inspector .property-tab-pane .field-row > label { width:100%; }
 .inspector .inspector-card,.inspector .property-section { border:0; }
 .inspector .inspector-card > summary { cursor:pointer; }
+.inspector .object-parent-list {
+  display:flex; flex-direction:column; gap:2px; margin:0; padding:0; list-style:none;
+}
+.inspector .object-parent-list li {
+  display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0;
+}
+.inspector .object-parent-list .relation-row-pill {
+  flex:0 0 auto; padding:0 7px; border:1px solid var(--relation-color, #6b7280);
+  border-radius:999px; background:transparent; color:var(--relation-color, #6b7280);
+  font-size:11px; line-height:1.5; white-space:nowrap;
+}
+.inspector .object-parent-list .object-parent-name {
+  flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.inspector .object-parent-list button {
+  flex:0 0 auto; width:auto; min-width:22px; padding:0 6px;
+}
+.inspector .object-member-list {
+  display:flex; flex-direction:column; gap:2px; margin:0; padding:0; list-style:none;
+}
+.inspector .object-member-list li {
+  display:flex; align-items:center; justify-content:space-between; gap:8px; min-width:0;
+}
+.inspector .object-member-list .relation-row-pill {
+  flex:0 0 auto; padding:0 7px; border:1px solid var(--relation-color, #6b7280);
+  border-radius:999px; background:transparent; color:var(--relation-color, #6b7280);
+  font-size:11px; line-height:1.5; white-space:nowrap;
+}
+.inspector .object-member-list .object-member-name {
+  flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.inspector .object-member-list button {
+  flex:0 0 auto; width:auto; min-width:22px; padding:0 6px;
+}
+.inspector .add-to-relation { margin-top:12px; }
+.inspector .add-to-relation > button { display:block; width:100%; }
 .inspector .fill-tool,.inspector .fill-tool .fill-advanced,.inspector .fill-tool .fill-boundaries { border:0; padding-top:0; margin-top:0; }
 .object-search-overlay:not([hidden]) { display:grid; grid-template-columns:auto minmax(0,1fr) auto; }
 .object-search-overlay > input { width:100%; }

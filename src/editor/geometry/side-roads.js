@@ -3,6 +3,9 @@ import { category, addFeature } from '../model/model.js';
 import { isRoad } from '../model/catalog.js';
 import { defaultFrontageType } from '../../smart-roads/model/frontage-defaults.js';
 import { offsetPath } from '../../smart-roads/geometry/offset-path.js';
+import { read } from '../entities/tag-keys.js';
+
+const ONEWAY = { kind: 'tag', key: 'oneway', defaultValue: 'no' };
 export function offsetPolyline(points, offset) {
   return offsetPath(points, offset);
 }
@@ -40,8 +43,9 @@ export function createSideRoads(
       ),
     );
   return paths.map((points, i) => {
-    const oneway = ['yes', '-1'].includes(main.properties.oneway)
-      ? main.properties.oneway
+    const mainOneway = read(main, ONEWAY);
+    const oneway = ['yes', '-1'].includes(mainOneway)
+      ? mainOneway
       : signs[i] * (drivingSide === 'right' ? 1 : -1) > 0
         ? 'yes'
         : '-1';

@@ -1,12 +1,11 @@
 import { categories, category } from './model.js';
-import { stylePreset } from './style-resource.js';
+import { STYLE_PRESETS, stylePreset } from './style-resource.js';
 import { migratePlaceTextColors, migrateObjectStylePolicies, migratePlaceCatalog } from './text-style.js';
 import { initializeObjectPaint } from './style-resolver.js';
 import { migrateCircleStyleBundle, projectLayerDefinitions } from './project-catalog.js';
-import { ensureAdministrativeTextStyle } from './administrative-style.js';
 import { migrateFacilityStyleBundle } from './area-facilities.js';
 import { ICON_SHAPES, migrateIconAppearance } from './icon-appearance.js';
-import { migrateLegacyLayerPlane, normalizeStyleZoomRanges, removePolygonLineWidths, removeRetiredAppearance, removeInvisibleZoomRules } from './style-range-authoring.js';
+import { editableStyleRanges, migrateLegacyLayerPlane, normalizeStyleZoomRanges, removePolygonLineWidths, removeRetiredAppearance, removeInvisibleZoomRules } from './style-range-authoring.js';
 import { normalizeProjectLineStyles } from './line-style-schema.js';
 import { migrateGeometryPaintClass, validPaintClass } from '../geometry/paint-order.js';
 
@@ -360,6 +359,7 @@ export function validateStyleBundle(bundle) {
 
 export function applyStyleBundle(project, input, { replace = false, preset = false } = {}) {
   const bundle = validateStyleBundle(input);
+  const stockPreset = preset || Object.values(STYLE_PRESETS).some((candidate) => candidate.name === bundle.name);
   // Legacy bundles stored place-label visibility on the geometry layer.
   // Migrate the incoming bundle, leaving the current object's text styling intact.
   if (bundle.display?.pointTextStyleVersion !== 1) {
@@ -368,9 +368,24 @@ export function applyStyleBundle(project, input, { replace = false, preset = fal
   }
   if (!preset) migratePlaceTextColors(project);
   normalizeProjectLineStyles({styles:bundle.styles,extensions:{display:bundle.display}});
-  for (const [id, style] of Object.entries(bundle.styles))
-    if (Object.values(style.structureStyles || {}).some((part) => part?.occlusionStructure))
-      migrateLegacyLayerPlane(style, bundle.display?.styleRanges?.[id] || []);
+  for (const [id, style] of Object.entries(bundle.styles)) {
+    let ranges = bundle.display?.styleRanges?.[id];
+    if (stockPreset && Object.keys(style.structureStyles || {}).length) {
+      bundle.display ??= {};
+      bundle.display.styleRanges ??= {};
+      ranges ??= bundle.display.styleRanges[id] = [];
+      // Structure paint is zoom-dependent appearance. Expand the legacy
+      // global branches into explicit stops so a reload cannot leave hidden
+      // bridge/tunnel inheritance outside the range editor's model.
+      editableStyleRanges(style, ranges);
+    } else if (
+      Object.values(style.structureStyles || {}).some((part) => part?.occlusionStructure) ||
+      ranges?.some((range) =>
+        Object.values(range.style?.structureStyles || {}).some((part) => part?.occlusionStructure))
+    ) {
+      migrateLegacyLayerPlane(style, ranges);
+    }
+  }
   const owned = projectLayerDefinitions(project).map((c) => ({
     id: c.id,
     style: clone(project.styles[c.id]),
@@ -418,14 +433,6 @@ export function applyStyleBundle(project, input, { replace = false, preset = fal
   else {
     migratePlaceCatalog(project);
     migrateObjectStylePolicies(project);
-  }
-  if (project.relations.some((r) => r.type === 'administrative-boundary')) {
-    const administrativeById = new Map(project.features.map((f) => [f.id, f]));
-    for (const r of project.relations)
-      if (r.type === 'administrative-boundary') {
-        const f = administrativeById.get(r.b) || project.extensions?.planetAtlas?.features?.[r.b];
-        if (f) ensureAdministrativeTextStyle(project, f.category);
-      }
   }
   for (const item of owned) {
     project.styles[item.id] = item.style;

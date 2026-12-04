@@ -6,6 +6,7 @@ import { insertSmartRoadMemberNode, reflowSmartRoadMembers, syncSmartRoadTopolog
 import { persistentSmartPart, smartMemberParts, smartMemberViews, joinSmartMemberBindings } from './smart-member.js';
 import { deriveSmartProject } from './derived-project.js';
 import { detachRoadPart } from './detach-part.js';
+import { applyPropertyView, ensureProperties, propertyView } from '../../editor/model/properties.js';
 import { crossSection } from '../geometry/cross-section.js';
 import { offsetPath } from '../geometry/offset-path.js';
 import { syncRoadPartWidth, syncRoadPartTraffic, syncDetachedRoadParts } from './profile.js';
@@ -194,15 +195,16 @@ export function mergeSmartRoadsAtNodes(project, first, second, nodeA, nodeB) {
     const ordinary = smartA ? second : first;
     ordinary.extensions ??= {};
     ordinary.extensions.smartRoad = structuredClone(template.extensions.smartRoad);
-    ordinary.properties = {
-      ...ordinary.properties,
+    applyPropertyView(ordinary, {
+      ...propertyView(ordinary),
       oneway:
         template.extensions.smartRoad.mode === 'oneway'
           ? template.extensions.smartRoad.onewayDirection === '-1'
             ? '-1'
             : 'yes'
           : 'no',
-    };
+    });
+    ensureProperties(ordinary);
     smartA = smartB = true;
   }
   const indexA = first.nodes.indexOf(nodeA),
@@ -242,7 +244,8 @@ export function mergeSmartRoadsAtNodes(project, first, second, nodeA, nodeB) {
   const oldProfile={...second.extensions.smartRoad,nodeLinks:undefined},newProfile={...first.extensions.smartRoad,nodeLinks:undefined};
   second.extensions.smartRoad = { ...structuredClone(first.extensions.smartRoad), nodeLinks: secondLinks || {} };
   second.style = structuredClone(first.style || {});
-  second.properties = structuredClone(first.properties || {});
+  applyPropertyView(second, propertyView(first));
+  ensureProperties(second);
   syncDetachedRoadParts(project,second,project.features.flatMap(smartMemberViews));
   if(JSON.stringify(oldProfile)!==JSON.stringify(newProfile))reflowSmartRoadMembers(project, second);
 
@@ -320,7 +323,7 @@ export function mergeSmartRoadsAtNodes(project, first, second, nodeA, nodeB) {
     part.sourceFrom = secondStart + part.sourceFrom * secondScale;
     part.sourceTo = secondStart + part.sourceTo * secondScale;
   }
-  for (const key of Object.keys(first.properties || {})) syncSmartRoadProperty(project, first, key);
+  for (const key of Object.keys(propertyView(first))) syncSmartRoadProperty(project, first, key);
   first.extensions.smartRoadRemovedMembers = [
     ...removedA.map((record) => ({ ...record, from: record.from * boundary, to: record.to * boundary })),
     ...removedB.map((record) => ({

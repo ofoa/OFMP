@@ -714,8 +714,20 @@ export function physicalLandFaceAt(index, q, { allowOpen = false } = {}) {
         .map((rings) => ({ rings, distance: distance(rings) }))
         .sort((a, b) => a.distance - b.distance)[0]?.rings;
   if (!selected) return null;
-  const box = index.coverage ?? { minX: 0, minY: 0, maxX: index.snapshot.extent.width, maxY: index.snapshot.extent.height };
-  const open = touchesFrame(geometryBounds([polygon(selected)]), box, 0.002);
+  const box = index.coverage ?? { minX: 0, minY: 0, maxX: index.snapshot.extent.width, maxY: index.snapshot.extent.height },
+    artificialFrame =
+      box.minX > 0 ||
+      box.minY > 0 ||
+      box.maxX < index.snapshot.extent.width ||
+      box.maxY < index.snapshot.extent.height,
+    frameContact = touchesFrame(geometryBounds([polygon(selected)]), box, 0.002),
+    pointerMargin = Math.max(0.002, Number(index.options.setback || 0)),
+    pointerAtFrame =
+      q.x <= box.minX + pointerMargin ||
+      q.y <= box.minY + pointerMargin ||
+      q.x >= box.maxX - pointerMargin ||
+      q.y >= box.maxY - pointerMargin,
+    open = frameContact && (artificialFrame || pointerAtFrame);
   if (open && !allowOpen) return null;
   index.physicalLandFaces ??= new WeakMap();
   if (index.physicalLandFaces.has(selected)) return index.physicalLandFaces.get(selected);

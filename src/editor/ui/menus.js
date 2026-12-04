@@ -102,7 +102,11 @@ export function setupShell(run, enabled = () => true, shortcuts = () => null, { 
         ['项目设置…', 'projectSettings'],
         ['快捷键…', 'shortcuts'],
         null,
-        ['导入…', 'import'],
+        ['导入…', null, null, [
+          ['底图（图片 / PDF / TIFF / SVG）…', 'import'],
+          ['OSM 数据（.osm）…', 'importOsm'],
+          ['OFMP 项目（.ofmp / .json）…', 'importOfmp'],
+        ]],
         ['导出地图…', 'export'],
         ['导出地形…', 'exportTerrain'],
         null,
@@ -120,6 +124,10 @@ export function setupShell(run, enabled = () => true, shortcuts = () => null, { 
         ['粘贴', 'paste', 'Ctrl+V'],
         ['粘贴到原位置', 'pasteInPlace', 'Ctrl+Alt+V'],
         ['全选', 'selectAll', 'Ctrl+A'],
+        null,
+        ['关系…', 'relations'],
+        ['创建多面关系…', 'multipolygonCreate'],
+        ['更新多面关系…', 'multipolygonUpdate'],
         ['自由变换…', 'freeTransform'],
         ['水平翻转', 'flipHorizontal'],
         ['垂直翻转', 'flipVertical'],
@@ -162,7 +170,7 @@ export function setupShell(run, enabled = () => true, shortcuts = () => null, { 
         ['更改图层…', 'changeLayer'],
         null,
         ['插入节点', 'insertNode'],
-        ['绘制孔洞', 'hole'],
+        ['绘制孔洞/不相连区', 'hole'],
         ['反转线方向', 'reverse'],
         null,
         ['取消绘制', 'cancel', 'Esc'],
@@ -230,24 +238,37 @@ export function setupShell(run, enabled = () => true, shortcuts = () => null, { 
     button.setAttribute('aria-haspopup', 'menu');
     button.onclick = () => {
       const r = button.getBoundingClientRect();
-      showMenu(
-        entries.map((e) =>
-          e
-            ? {
-                label:
-                  e[1] === 'grid' && document.querySelector('.planet-toolbar:not([hidden])')
-                    ? '显示 / 隐藏经纬线'
-                    : e[0],
-                shortcut: shortcuts()?.[e[1]] !== undefined
-                  ? shortcutLabel(shortcuts()[e[1]]) : e[2],
-                disabled: !enabled(e[1]),
-                action: () => run(e[1]),
-              }
-            : { separator: true },
-        ),
-        r.left,
-        r.bottom + 4,
-      );
+      const toItem = (entry) => {
+        if (!entry) return { separator: true };
+        const [label, action, shortcut, children] = entry;
+        const keyShortcut = shortcuts()?.[action];
+        if (children?.length)
+          return {
+            label,
+            shortcut: keyShortcut !== undefined ? shortcutLabel(keyShortcut) : shortcut,
+            children: children.map((child) => {
+              if (!child) return { separator: true };
+              const [childLabel, childAction, childShortcut] = child;
+              const childKey = shortcuts()?.[childAction];
+              return {
+                label: childLabel,
+                shortcut: childKey !== undefined ? shortcutLabel(childKey) : childShortcut,
+                disabled: !enabled(childAction),
+                action: () => run(childAction),
+              };
+            }),
+          };
+        return {
+          label:
+            action === 'grid' && document.querySelector('.planet-toolbar:not([hidden])')
+              ? '显示 / 隐藏经纬线'
+              : label,
+          shortcut: keyShortcut !== undefined ? shortcutLabel(keyShortcut) : shortcut,
+          disabled: !enabled(action),
+          action: () => run(action),
+        };
+      };
+      showMenu(entries.map(toItem), r.left, r.bottom + 4);
     };
     menuBar.append(button);
   }

@@ -1,4 +1,5 @@
 import { addFeature, uid } from '../editor/model/model.js';
+import { replaceOsmTags, osmTagObject } from '../editor/entities/tag-keys.js';
 import { showForm } from '../editor/ui/form.js';
 import { runProgress } from '../editor/ui/progress.js';
 import { isPlanet, projectCoordinate, planetParameters, MAX_LATITUDE } from './coordinates.js';
@@ -72,7 +73,10 @@ export function importContours(project, tiles, paths, view, edit) {
       const target = addFeature(project, path.major ? 'contour_major' : 'contour', path.points, {
         name: String(path.elevation), extensions: { terrainTile: tiles[0].id },
       });
-      target.tags = { ...target.tags, ele: String(path.elevation) };
+      replaceOsmTags((target.tags ??= {}), {
+        ...osmTagObject(target.tags),
+        ele: String(path.elevation),
+      });
     }
     if (geoProject) archivePlanetEdits(project, { projection: body });
     else clearUnusedNodes(project);

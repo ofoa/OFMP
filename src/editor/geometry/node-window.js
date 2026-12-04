@@ -16,6 +16,15 @@ function projectState(project) {
   }
   return state;
 }
+// NOTE: both register/unregister walk `window.ids`, which are the live node
+// arrays returned by `rings(feature)` — not a snapshot taken when the window was
+// built. If a handle's `feature.nodes` array is replaced (e.g. separateLineNodes
+// or a layered-runtime handle swap), unregister can miss ids that were
+// registered from the old array, leaving this window in `state.owners` under
+// those ids. That is tolerated: updateNodeWindows drops any window still
+// registered on a node that no longer exists, and doing so is idempotent. A
+// complete fix would store `registeredIds` per window and unregister from that
+// snapshot. See docs/DATA-STRUCTURE-REFACTOR.md §9.3.
 function unregister(state, window) {
   if (!window || window.feature.extensions?.svgSource) return;
   for (const ids of window.ids)
@@ -83,6 +92,9 @@ class NodeWindow {
     node.x = node.y = Infinity;
     node.x2 = node.y2 = -Infinity;
     const include = (q) => {
+      // A stale feature handle (replaced by a history restore) can still list a
+      // node that no longer exists; skip it instead of reading `undefined.x`.
+      if (!q) return;
       node.x = Math.min(node.x, q.x);
       node.y = Math.min(node.y, q.y);
       node.x2 = Math.max(node.x2, q.x2 ?? q.x);
@@ -352,7 +364,24 @@ export function updateNodeWindows(project, ids) {
   const state = projectState(project), affected = new Set();
   for (const id of ids)
     for (const window of state.owners.get(id) || []) affected.add(window);
+  if (!affected.size) return;
+  // Undo replaces the live feature handle while the old window can stay
+  // registered against a node that no longer exists. Any window still owning a
+  // removed node is stale: drop it instead of rebuilding it from a dead chain.
+  // This also reclaims owner entries that unregister missed after a live node
+  // array replacement; repeated calls are safe. See
+  // docs/DATA-STRUCTURE-REFACTOR.md §9.3.
+  const stale = new Set();
+  for (const id of ids)
+    if (!Object.hasOwn(project.nodes, id))
+      for (const window of state.owners.get(id) || []) stale.add(window);
   for (const window of affected) {
+    if (stale.has(window)) {
+      unregister(state, window);
+      if (cache.get(window.feature) === window) cache.delete(window.feature);
+      window.disposeNativePaths();
+      continue;
+    }
     // A local edit can replace node chains as well as coordinates. Rebuild
     // that window before reading deleted nodes from its former chain.
     const current = nodeWindow(project, window.feature);

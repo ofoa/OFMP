@@ -18,24 +18,32 @@ export function mobileSheet(name, label) {
 }
 
 export function mobilePropertyGroups(container) {
-  const object = container.querySelector('.property-tab-pane[data-tab="properties"]');
-  const road = container.querySelector('.property-tab-pane[data-tab="road"]');
+  const object = container.querySelector('.property-tab-pane[data-tab="object"]');
+  const roadPane = container.querySelector('.property-tab-pane[data-tab="road"]');
+  const layer = container.querySelector('.property-tab-pane[data-tab="layer"]');
   const fields = (node, exclude) => [...(node?.children || [])].flatMap(child => {
-    if (child.matches('#resetStyle,#saveObjectLayer,[data-mobile-hide]') || exclude?.(child)) return [];
+    if (child.matches('#resetStyle,#saveObjectLayer,[data-mobile-hide],.tag-list-panel,.tag-view-switch') || exclude?.(child)) return [];
     if (child.matches('label, button, .slider-field')) return [child];
     if (child.matches('p, summary, hr, .section-heading, output, .admin-relation-count, .admin-relation-warning')) return [];
     return fields(child, exclude);
   });
   const identity = object?.querySelector(':scope > .inspector-card:first-child');
   const objectAttributes = [...(object?.querySelectorAll(':scope > .inspector-card > .semantic-properties') || [])];
-  const roadCards = [...(road?.querySelectorAll(':scope > .inspector-card') || [])];
-  const width = road?.querySelector('.road-property-controls > .property-section:first-child');
+  const objectRest = [...(object?.children || [])].filter(child => !child.matches('.inspector-card'));
+  const road = roadPane;
+  const roadAttributes = [...(road?.querySelectorAll('.road-attribute-controls') || [])];
   const isAdminAction = child => child.matches('[data-draw-admin], [data-admin-relations]');
   return [
-    fields(width),
+    fields(road, child => child.matches('.road-attribute-controls')),
     fields(identity, child => isAdminAction(child) || child.matches('.semantic-properties') ||
       (child.matches('label') && child.querySelector('#featureName'))),
-    [...roadCards.flatMap(card => fields(card)), ...objectAttributes.flatMap(card => fields(card, isAdminAction))],
-    fields(object?.querySelector('.object-line-controls')),
+    [...roadAttributes.flatMap(node => fields(node)),
+      ...objectAttributes.flatMap(node => fields(node, isAdminAction)),
+      ...objectRest.flatMap(node => fields(node, isAdminAction))],
+    [
+      ...[...(layer?.querySelectorAll('.render-settings') || [])].flatMap(node => fields(node)),
+      ...fields(layer?.querySelector('.object-line-controls')),
+      ...fields(layer?.querySelector('.object-structure-controls')),
+    ],
   ];
 }

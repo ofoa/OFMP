@@ -2,6 +2,7 @@ import { sliceStructuredPath } from '../geometry/slice-structured-path.js';
 import { drivingSide } from '../../editor/model/driving-side.js';
 import { measure, sliceLine } from '../../editor/geometry/line-math.js';
 import { offsetPath } from '../geometry/offset-path.js';
+import { read } from '../../editor/entities/tag-keys.js';
 
 export function bandIdentity(feature) {
   const part = feature.extensions?.smartPart;
@@ -39,7 +40,7 @@ export function applyBandOverrides(project, parent, generated) {
     const part = child.extensions.smartPart;
     if (
       child.geometry !== 'line' ||
-      child.properties?.oneway !== 'no' ||
+      read(child, { kind: 'tag', key: 'oneway', defaultValue: 'no' }) !== 'no' ||
       !overrides.some((r) => r.band === part.band && r.splitDirection)
     )
       return [child];

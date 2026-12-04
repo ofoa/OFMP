@@ -28,6 +28,7 @@ import { atDistance, measure } from "../../src/editor/geometry/line-math.js";
 import { removeFeature, validateProject } from "../../src/editor/model/model.js";
 import { connectPaths } from "../../src/editor/geometry/connect-paths.js";
 import { smoothPreview, applySmoothing } from "../../src/editor/geometry/smooth-line.js";
+import { serializeProject } from "../../src/editor/model/layered-schema.js";
 
 globalThis.crypto ??= webcrypto;
 
@@ -155,7 +156,6 @@ test('opening a legacy undivided smart road preserves the profile and removes du
   const source = smartRoad(project, [{ x: 0, y: 0 }, { x: 100, y: 0 }]);
   const member = forwardMember(project, source);
   source.extensions.smartRoad.mode = 'undivided';
-  delete source.properties.oneway;
   validateProject(project);
   assert.equal(source.extensions.smartRoad.mode, 'undivided');
   assert.equal(source.extensions.smartRoad.enabled, true);
@@ -588,6 +588,32 @@ test('centreline structure boundaries follow corresponding carriageway sections 
     assert.ok(Math.abs(ends[0] - 28) < 1e-7 && Math.abs(ends[1] - 58) < 1e-7, ends.join(', '));
   }
   assert.deepEqual(road.spans, []);
+});
+
+test('centreline structure spans survive layered save, reload and a second save on physical members', () => {
+  const project = createProject();
+  const road = smartRoad(project, [{ x: 0, y: 100 }, { x: 240, y: 100 }]);
+  setRoadStructureSpan(project, road, { x: 60, y: 100 }, { x: 180, y: 100 }, 'bridge');
+  assert.deepEqual(road.spans, []);
+  const before = project.features.filter((feature) => feature.extensions?.smartPart?.parent === road.id);
+  assert.equal(before.length, 2);
+  assert.ok(before.every((feature) => feature.spans.some((span) => span.kind === 'bridge')));
+
+  const restored = validateProject(JSON.parse(serializeProject(project)));
+  const restoredMembers = restored.features.filter((feature) => feature.extensions?.smartPart?.parent === road.id);
+  assert.equal(restoredMembers.length, 2);
+  assert.ok(restoredMembers.every((feature) => feature.spans.some((span) => span.kind === 'bridge')));
+  const restoredScene = deriveSmartProject(restored).features.filter(
+    (feature) => feature.extensions?.smartPart?.parent === road.id,
+  );
+  assert.ok(restoredScene.every((feature) => feature.spans.some((span) => span.kind === 'bridge')));
+
+  const twiceRestored = validateProject(JSON.parse(serializeProject(restored)));
+  const twiceRestoredMembers = twiceRestored.features.filter(
+    (feature) => feature.extensions?.smartPart?.parent === road.id,
+  );
+  assert.equal(twiceRestoredMembers.length, 2);
+  assert.ok(twiceRestoredMembers.every((feature) => feature.spans.some((span) => span.kind === 'bridge')));
 });
 
 test('editing a centreline only changes its interval of a joined physical road', () => {

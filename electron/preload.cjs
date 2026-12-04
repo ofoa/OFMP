@@ -34,7 +34,7 @@ contextBridge.exposeInMainWorld('desktop', {
   planetEditState: () => ipcRenderer.invoke('planet-edit-state'),
   checkpointPlanetEdit: (state) => ipcRenderer.invoke('planet-edit-checkpoint', state),
   forgetPlanetEdit: () => ipcRenderer.invoke('planet-edit-forget'),
-  openProject: (file) => ipcRenderer.invoke('open-project', file),
+  openProject: (file, kind) => ipcRenderer.invoke('open-project', file, kind),
   onProjectReading: fn => ipcRenderer.on('project-reading', () => fn()),
   readArchiveProperties: (id, descriptors) => ipcRenderer.invoke('archive-properties', id, descriptors),
   projectOpened: (token, metadata) => ipcRenderer.invoke('project-opened', token, metadata),

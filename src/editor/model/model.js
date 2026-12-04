@@ -1,8 +1,14 @@
 import { rememberEndTarget,incomingEndTargetRoads } from '../../smart-roads/geometry/end-target.js';
 import {reflowSmartRoadMembers}from '../../smart-roads/model/member-reflow.js';
-import { ADMIN_RELATION, boundaryCategory, isAdministrativeBoundary } from './administrative-semantics.js';
+import {
+  administrativePlaceId,
+  boundaryCategory,
+  isAdministrativeBoundary,
+  isAdministrativeRelation,
+  isLegacyAdministrativeRelation,
+  migrateAdministrativeRelations,
+} from './administrative-semantics.js';
 import { lockNewRailway } from './railway-lock.js';
-import {ensureAdministrativeTextStyle} from './administrative-style.js';
 import { planetParameters, planetExtent } from '../../planet/coordinates.js';
 import { materializeWorkspaceRoadMetrics, normalizePlanetRoadMetrics } from '../../planet/road-metrics.js';
 import { nextDrivingSide } from './driving-side.js';
@@ -10,10 +16,10 @@ import { restoreSmartTrafficSides } from '../../smart-roads/model/driving-side.j
 import {smartMemberParts,joinSmartMemberBindings,repairOrphanSmartBindings} from '../../smart-roads/model/smart-member.js';
 import {normalizeSmartMemberGaps} from '../../smart-roads/model/member-join.js';
 import { allNodes } from '../geometry/rings.js';
-import { ensureProperties } from './properties.js';
+import { ensureProperties, promoteLegacyView } from './properties.js';
 import { migrateAreaFacilities } from './area-facilities.js';
 import { migrateIconAppearance } from './icon-appearance.js';
-import { roadTypes, railTypes, defaultLevel, osmHighway, BASE_CATEGORIES, LABEL_TYPES } from './catalog.js';
+import { roadTypes, railTypes, defaultLevel, osmHighway, BASE_CATEGORIES, LABEL_TYPES, isTextFeature } from './catalog.js';
 import { remapNodes } from '../geometry/bridges.js';
 import { repairSavedSettings, validateSettings } from '../state/settings.js';
 import { FeatureSpatialIndex } from '../geometry/spatial-index.js';
@@ -30,60 +36,137 @@ import { initializeObjectPaint } from './style-resolver.js';
 import { normalizeProjectLineStyles,normalizeLineStyle } from './line-style-schema.js';
 import { migrateGeometryPaintClass } from '../geometry/paint-order.js';
 import {projectCategory,projectLayerDefinitions,withProjectCatalog,isCustomObjectCategory,validateProjectCatalog,migrateCircleLayer} from './project-catalog.js';
-export const VERSION = 5;
+import { DATA_MODEL_VERSION, FILE_SCHEMA_VERSION, flattenLayeredProject, isLayeredProject, toLayeredProject } from './layered-schema.js';
+import { isCanonicalOsmTags, read, readView, runtimeOsmTags, write, remove } from '../entities/tag-keys.js';
+import { freeTag } from './field-schema.js';
+import { memberId } from './relation-model.js';
+import { migrateLegacyMultipolygonHoles, migrateMultipolygonMemberGeometry, migratePlanetAtlasMultipolygonHoles } from '../relation/multipolygon.js';
+import { collapseSingleOuterMultipolygon } from '../relation/commands.js';
+import { runtimeProject, isRuntimeProject } from '../runtime/runtime-project.js';
+import { addFeatures } from '../runtime/feature-adapter.js';
+export const VERSION = FILE_SCHEMA_VERSION;
+export { DATA_MODEL_VERSION };
 const withCategoryDefaults = (record) => {
   const defaults = CATEGORY_DEFAULT_WIDTHS[record.id] || {};
   return Object.assign(Object.create(defaults), record);
 };
-export const categories = BASE_CATEGORIES.map(withCategoryDefaults);
-const categoriesById = new Map(categories.map(record => [record.id, record]));
+const categoryRecords = BASE_CATEGORIES.map(withCategoryDefaults);
+// Internal records describe persisted geometry roles, not user-facing layers.
+// Keep them resolvable through category(id), while excluding them from style
+// packages, layer pickers and public catalog coverage checks.
+export const categories = categoryRecords.filter(record => !record.internal);
+const categoriesById = new Map(categoryRecords.map(record => [record.id, record]));
 export const category = (id,project) => legacySVGGeometry(id)
   ? withCategoryDefaults({ ...categories[0], geometry: legacySVGGeometry(id) })
   : categoriesById.get(id==='boundary'?boundaryCategory(8):id==='label_poi'?'custom_point':id)||projectCategory(id,project);
 export const projectCategories = project => [...categories,...projectLayerDefinitions(project)];
 export const uid = () => crypto.randomUUID();
+/**
+ * Keep the persisted layer style as the resolver baseline. This metadata is
+ * deliberately non-enumerable and never reaches the .ofmp or .style formats.
+ */
+function attachStyleBaselines(project) {
+  const display = project.extensions.display;
+  if (!Object.hasOwn(display, '__ofmpBaselineRanges'))
+    Object.defineProperty(display, '__ofmpBaselineRanges', {
+      value: display.styleRanges || {},
+      enumerable: false,
+      configurable: true,
+    });
+  if (!Object.hasOwn(display, '__ofmpBaselineStyles'))
+    Object.defineProperty(display, '__ofmpBaselineStyles', {
+      value: structuredClone(project.styles),
+      enumerable: false,
+      configurable: true,
+    });
+  return project;
+}
 export function createProject() {
   const display = structuredClone(OSM_CARTO_STYLE.display);
-  // Keep this bookkeeping out of the saved format. It lets the resolver
-  // distinguish a direct layer-paint edit on a fresh project from an
-  // intentionally replaced zoom-range table, without adding a new JSON
-  // field to the style format.
-  Object.defineProperty(display, '__ofmpBaselineRanges', {
-    value: display.styleRanges,
-    enumerable: false,
-    configurable: true,
-  });
-  Object.defineProperty(display, '__ofmpBaselineStyles', {
-    value: structuredClone(OSM_CARTO_STYLE.styles),
-    enumerable: false,
-    configurable: true,
-  });
-  return {
-    format: 'ofmp',
-    schemaVersion: VERSION,
-    id: uid(),
-    name: '新地图',
-    coordinateSystem: { type: 'local', unit: 'm' },
-    extent: { width: 12000, height: 8000 },
-    nodes: {},
-    features: [],
-    references: [],
-    relations: [],
-    styles: structuredClone(OSM_CARTO_STYLE.styles),
-    defaults: {},
-    extensions: {
-      smartRoadModel: 3,
-      facilityCatalogVersion: 1,
-      contourCatalogVersion: 1,
-      contourColorVersion: 1,
-      placeCatalogVersion: 1,
-      display,
-      stylePolicies: structuredClone(OSM_CARTO_STYLE.policies),
-      styleTheme: structuredClone(OSM_CARTO_STYLE.theme || {}),
-    },
-  };
+  const project = runtimeProject(
+    toLayeredProject({
+      format: 'ofmp',
+      schemaVersion: VERSION,
+      dataModelVersion: DATA_MODEL_VERSION,
+      id: uid(),
+      name: '新地图',
+      coordinateSystem: { type: 'local', unit: 'm' },
+      extent: { width: 12000, height: 8000 },
+      nodes: {},
+      features: [],
+      references: [],
+      relations: [],
+      styles: structuredClone(OSM_CARTO_STYLE.styles),
+      defaults: {},
+      extensions: {
+        smartRoadModel: 3,
+        facilityCatalogVersion: 1,
+        contourCatalogVersion: 1,
+        contourColorVersion: 1,
+        placeCatalogVersion: 1,
+        display,
+        stylePolicies: structuredClone(OSM_CARTO_STYLE.policies),
+        styleTheme: structuredClone(OSM_CARTO_STYLE.theme || {}),
+      },
+    }),
+  );
+  // Keep the persisted layer style as the baseline for resolver bookkeeping.
+  return attachStyleBaselines(project);
 }
-export function validateProject(p,options={}) {return withProjectCatalog(p,()=>validateProjectData(p,options));}
+// Flat legacy projects already use raw tag keys, the same shape as the live
+// runtime. The marker still tells `adoptFeature` that this record is attached
+// runtime data rather than a file/tool input whose `properties` may win.
+function withRuntimeFeatureTags(feature) {
+  if (feature?.tags && !isCanonicalOsmTags(feature.tags))
+    feature.tags = runtimeOsmTags(feature.tags);
+  Object.defineProperty(feature, '__runtimeTags', {
+    value: true,
+    enumerable: false,
+    configurable: true,
+  });
+  return feature;
+}
+
+function withRuntimeTags(project) {
+  if (!project || typeof project !== 'object') return project;
+  const runtimeTags = (tags) =>
+    tags && !isCanonicalOsmTags(tags) ? runtimeOsmTags(tags) : tags;
+  for (const feature of project.features || [])
+    if (feature?.tags) feature.tags = runtimeTags(feature.tags);
+  for (const node of Object.values(project.nodes || {}))
+    if (node?.tags) node.tags = runtimeTags(node.tags);
+  for (const relation of project.relations || [])
+    if (relation?.tags) relation.tags = runtimeTags(relation.tags);
+  Object.defineProperty(project, '__runtimeTags', {
+    value: true,
+    enumerable: false,
+    configurable: true,
+  });
+  return project;
+}
+
+// Flat pre-v6 files authored values in `properties`; apply that view once
+// before validation so stale tags cannot win over the saved author state.
+function promoteLegacyViews(project) {
+  for (const feature of project?.features || [])
+    if (feature?.tags) promoteLegacyView(feature);
+  return project;
+}
+
+export function validateProject(p,options={}) {
+  if (p?.format === 'ofmp' && Number.isInteger(p.dataModelVersion) && p.dataModelVersion > DATA_MODEL_VERSION)
+    throw Error('不支持此项目数据模型版本，请使用较新版本的 OFMP。');
+  const normalized = isLayeredProject(p)
+    ? runtimeProject(p, { normalizeRender: true })
+    : isRuntimeProject(p)
+      ? p
+      : promoteLegacyViews(withRuntimeTags(p));
+  const validated = withProjectCatalog(normalized,()=>validateProjectData(normalized,options));
+  // Validated projects always run on the layered model; callers editing a flat
+  // import get the migrated runtime back instead of a silently flat object.
+  if (isRuntimeProject(validated)) return validated;
+  return attachStyleBaselines(runtimeProject(toLayeredProject(validated)));
+}
 function validateProjectData(p, { tolerant = false, onWarning = () => {}, onRepair = () => {} } = {}) {
   let skipped = 0;
   const isRecord = (value) => value && typeof value === 'object' && !Array.isArray(value);
@@ -111,6 +194,13 @@ function validateProjectData(p, { tolerant = false, onWarning = () => {}, onRepa
   }
   if (!p.nodes || !Array.isArray(p.features) || !Array.isArray(p.references) || !Array.isArray(p.relations))
     throw Error('项目结构不完整');
+  // 旧文件的 `{a,b}` 行政关系在读取时统一成标准 boundary 关系，之后行政
+  // 工具、渲染与导出都只读成员，不再写 a/b。
+  migrateAdministrativeRelations(p);
+  // Normalize member geometry before validating category/geometry pairs. Older
+  // files store multipolygon members as polygons while relation_part now means
+  // line; doing this later would reject the file before migration can run.
+  migrateMultipolygonMemberGeometry(p);
   materializeWorkspaceRoadMetrics(p);
   if (
     !['local', 'planet'].includes(p.coordinateSystem?.type) ||
@@ -203,23 +293,25 @@ function validateProjectData(p, { tolerant = false, onWarning = () => {}, onRepa
         migrateGeometryPaintClass(feature.style, feature.styleRanges);
     }
   // `building=*` is a layer identity, never an editable object property.
-  // Migrate old generic-building records before validation/ensureProperties so
-  // opening a legacy map cannot expose the retired field again.
-  const buildingLayers = new Map();
-  for (const c of BASE_CATEGORIES) {
-    // `building=yes` is also present on aeroway terminals. It must remain the
-    // generic building layer unless the feature has the aeroway tag too.
-    if (c.group !== '建筑' || c.geometry !== 'polygon' || !c.osm?.building || c.osm.aeroway) continue;
-    if (!buildingLayers.has(c.osm.building)) buildingLayers.set(c.osm.building, c.id);
-  }
-  for (const f of p.features) {
-    if (!(f.geometry === 'polygon' && (f.category === 'building' || f.category?.startsWith('building_') || ['house', 'apartments', 'warehouse'].includes(f.category)))) continue;
-    const value = f.tags?.building || f.properties?.building;
-    const target = f.tags?.aeroway === 'terminal' ? 'airport_terminal' : buildingLayers.get(value);
-    if (target && target !== 'building') f.category = target;
-    f.tags ??= {};
-    if (value) f.tags.building = value;
-    if (f.properties) delete f.properties.building;
+  // Only legacy flat maps need tag-based inference: a layered v6 file stores an
+  // authoritative domain category, so old tags must never override it.
+  if (p.schemaVersion < FILE_SCHEMA_VERSION) {
+    const buildingLayers = new Map();
+    for (const c of BASE_CATEGORIES) {
+      // `building=yes` is also present on aeroway terminals. It must remain the
+      // generic building layer unless the feature has the aeroway tag too.
+      if (c.group !== '建筑' || c.geometry !== 'polygon' || !c.osm?.building || c.osm.aeroway) continue;
+      if (!buildingLayers.has(c.osm.building)) buildingLayers.set(c.osm.building, c.id);
+    }
+    for (const f of p.features) {
+      if (!(f.geometry === 'polygon' && (f.category === 'building' || f.category?.startsWith('building_') || ['house', 'apartments', 'warehouse'].includes(f.category)))) continue;
+      const value = read(f, freeTag('building')) || readView(f, { kind: 'properties', key: 'building' });
+      const target = read(f, freeTag('aeroway')) === 'terminal' ? 'airport_terminal' : buildingLayers.get(value);
+      if (target && target !== 'building') f.category = target;
+      f.tags ??= {};
+      if (value) write(f, freeTag('building'), value);
+      remove(f, { kind: 'properties', key: 'building' });
+    }
   }
   migratePlaceCatalog(p);
   migratePlaceTextColors(p);
@@ -262,13 +354,26 @@ function validateProjectData(p, { tolerant = false, onWarning = () => {}, onRepa
   }
   if (p.schemaVersion === 3) p.schemaVersion = 4;
   if (p.schemaVersion === 4) p.schemaVersion = 5;
+  if (p.schemaVersion === 5) p.schemaVersion = 6;
+  if (!Number.isInteger(p.dataModelVersion) || p.dataModelVersion < DATA_MODEL_VERSION)
+    p.dataModelVersion = DATA_MODEL_VERSION;
+  // Old guides were stored without ids; index-based fallbacks would change when
+  // the list is reordered, breaking engineeringGuideIds references.
+  const guideScopes = p.extensions?.engineeringGuides;
+  if (guideScopes && typeof guideScopes === 'object')
+    for (const list of Object.values(guideScopes))
+      if (Array.isArray(list))
+        for (const guide of list)
+          if (guide && typeof guide === 'object' && !guide.id) guide.id = uid();
   p.defaults ??= {};
   // Retire generic menu entries without deleting existing user geometry.
   for(const f of p.features) {
     if(f.category==='boundary') {
       f.style={...structuredClone(p.styles.boundary||{}),...f.style};
-      f.category=boundaryCategory(f.properties?.admin_level||f.tags?.admin_level||8);
-      f.tags={...f.tags,boundary:'administrative',admin_level:String(category(f.category).osm.admin_level)};
+      f.category=boundaryCategory(readView(f,{kind:'properties',key:'admin_level'})||read(f,freeTag('admin_level'))||8);
+      f.tags ??= {};
+      write(f, freeTag('boundary'), 'administrative');
+      write(f, freeTag('admin_level'), String(category(f.category).osm.admin_level));
     }
     if(f.category==='label_poi') {
       f.style={...structuredClone(p.styles.label_poi||{}),...f.style};
@@ -365,9 +470,10 @@ function validateProjectData(p, { tolerant = false, onWarning = () => {}, onRepa
         !layer ||
         (layer.geometry !== f.geometry &&
           !(f.category === 'svg_path' && f.geometry === 'polygon') &&
-          !(f.openPath === true && layer.geometry === 'polygon' && f.geometry === 'line')) ||
+          !(f.openPath === true && layer.geometry === 'polygon' && f.geometry === 'line') &&
+          !(f.geometry === 'line' && f.extensions?.ring === true && layer.geometry === 'polygon')) ||
         !Array.isArray(f.nodes) ||
-        f.nodes.length < (f.openPath && f.geometry === 'polygon' ? 2 : { point: 1, line: 2, polygon: 3 }[f.geometry]) ||
+        f.nodes.length < (f.extensions?.ring && f.geometry === 'line' ? 3 : f.openPath && f.geometry === 'polygon' ? 2 : { point: 1, line: 2, polygon: 3 }[f.geometry]) ||
         f.nodes.some((id) => !Object.hasOwn(p.nodes, id)) ||
         !Number.isFinite(f.level) ||
         typeof f.name !== 'string'
@@ -452,6 +558,12 @@ function validateProjectData(p, { tolerant = false, onWarning = () => {}, onRepa
       return false;
     }
   });
+  // `feature.holes` was an editor-only geometry shortcut. Promote it once to
+  // OSM multipolygon relations after validation, before history/render indexes
+  // see the project. The migration is idempotent and leaves ordinary no-hole
+  // polygons unchanged.
+  migrateLegacyMultipolygonHoles(p);
+  migratePlanetAtlasMultipolygonHoles(p);
   p.references = p.references.filter((r) => {
     try {
       if (tolerant && r && !Number.isFinite(r.opacity)) { r.opacity = 1; onRepair(`${r.id}.opacity`); }
@@ -531,20 +643,21 @@ function validateProjectData(p, { tolerant = false, onWarning = () => {}, onRepa
   restoreSmartTrafficSides(p);
   repairOrphanSmartBindings(p);
   normalizeSmartMemberGaps(p);
-  if(p.relations.some(r=>r.type==='administrative-boundary')) {
-    const administrativeById=new Map(p.features.map(f=>[f.id,f]));
-    for(const r of p.relations)if(r.type==='administrative-boundary') {
-      const f=administrativeById.get(r.b)||p.extensions?.planetAtlas?.features?.[r.b];
-      if(f)ensureAdministrativeTextStyle(p,f.category);
-    }
-  }
   normalizeProjectLineStyles(p);
   initializeObjectPaint(p);
   return p;
 }
 export function addFeature(p,categoryId,points,extra={}) {return withProjectCatalog(p,()=>addProjectFeature(p,categoryId,points,extra));}
+// A point feature is the only feature allowed on its node. Snapping must reuse
+// the existing one instead of creating a second, unrepresentable POI.
+export function pointFeatureAtNode(p, nodeId) {
+  if (!nodeId) return null;
+  return (p?.features || []).find(
+    (feature) => feature.geometry === 'point' && !isTextFeature(feature) && feature.nodes?.[0] === nodeId,
+  ) || null;
+}
 function addProjectFeature(p, categoryId, points, extra = {}) {
-  if(categoryId==='boundary')categoryId=boundaryCategory(extra.properties?.admin_level||extra.tags?.admin_level||8);
+  if(categoryId==='boundary')categoryId=boundaryCategory(readView(extra,{kind:'properties',key:'admin_level'})||read(extra,freeTag('admin_level'))||8);
   if(categoryId==='label_poi')categoryId='custom_point';
   if (legacySVGGeometry(categoryId)) {
     extra = { geometry: legacySVGGeometry(categoryId), ...extra };
@@ -591,7 +704,7 @@ function addProjectFeature(p, categoryId, points, extra = {}) {
     smartProfile.version = 2;
     smartProfile.mode = 'undivided';
   }
-  const f = ensureProperties({
+  const f = ensureProperties(withRuntimeFeatureTags({
     id: uid(),
     category: categoryId,
     geometry: c.geometry,
@@ -614,7 +727,7 @@ function addProjectFeature(p, categoryId, points, extra = {}) {
         ? (smartProfile.onewayDirection === '-1' ? '-1' : 'yes') : 'no' } : {}),
       ...extra.properties,
     },
-  });
+  }));
   if (f.geometry === 'polygon') {
     delete f.style.width;
     delete f.style.widthM;
@@ -638,12 +751,12 @@ function addProjectFeature(p, categoryId, points, extra = {}) {
     f.spans = [{ id: uid(), kind: 'bridge', from: ids[0], to: ids.at(-1) }];
   }
   lockNewRailway(p, f);
-  p.features.push(f);
-  if(f.geometry==='line'&&isCustomObjectCategory(categoryId)&&!f.style.widthUnits&&(f.style.renderMode||f.style.widthPx!==undefined))normalizeLineStyle(f.style,f.styleRanges||[],categoryId);
-  initializeObjectPaint(p, [f]);
-  rememberEndTarget(f,points[0],true);
-  rememberEndTarget(f,points.at(-1));
-  return f;
+  const [feature] = addFeatures(p, [f]);
+  if(feature.geometry==='line'&&isCustomObjectCategory(categoryId)&&!feature.style.widthUnits&&(feature.style.renderMode||feature.style.widthPx!==undefined))normalizeLineStyle(feature.style,feature.styleRanges||[],categoryId);
+  initializeObjectPaint(p, [feature]);
+  rememberEndTarget(feature,points[0],true);
+  rememberEndTarget(feature,points.at(-1));
+  return feature;
 }
 export function intersection(a, b, c, d) {
   const cross = (x, y) => x.x * y.y - x.y * y.x;
@@ -781,7 +894,6 @@ export function removeFeatures(p, ids) {
   const removed = new Set(ids);
   if (!removed.size) return;
   const incoming=incomingEndTargetRoads(p,removed);
-  const removedIds = [...removed];
   const detachedNodes = new Set();
   for (const feature of p.features)
     if (removed.has(feature.id)) {
@@ -798,13 +910,33 @@ export function removeFeatures(p, ids) {
     if (!detachedNodes.size) continue;
     for (const id of allNodes(feature)) detachedNodes.delete(id);
   }
-  p.relations = p.relations.filter((relation) => {
-    if (relation.type === 'crossing' || relation.type === ADMIN_RELATION)
-      return !removed.has(relation.a) && !removed.has(relation.b);
-    const value = JSON.stringify(relation);
-    return !removedIds.some((id) => value.includes(id));
+  const removedMembers = new Set([...removed, ...detachedNodes]);
+  const collapseRelations = new Set();
+  for (const relation of p.relations)
+    if ((relation.members || []).some((member) =>
+      member?.type === 'way' && member.role === 'inner' && removedMembers.has(memberId(member))))
+      collapseRelations.add(relation.id);
+  p.relations = p.relations.flatMap((relation) => {
+    if (relation.type === 'crossing')
+      return !removed.has(relation.a) && !removed.has(relation.b) ? [relation] : [];
+    if (isAdministrativeRelation(relation)) {
+      if (isLegacyAdministrativeRelation(relation))
+        return !removed.has(relation.a) && !removed.has(relation.b) ? [relation] : [];
+      // 地名被删除时整条行政关系一起删除；只删边界线时只移除对应成员。
+      const placeId = administrativePlaceId(relation);
+      if (placeId && removed.has(placeId)) return [];
+      const members = (relation.members || []).filter((member) =>
+        !removedMembers.has(member.ref) && !removedMembers.has(memberId(member)));
+      if (!members.some((member) => member.type === 'way')) return [];
+      return members.length === relation.members?.length ? [relation] : [{ ...relation, members }];
+    }
+    if (!Array.isArray(relation.members) || !relation.members.length) return [relation];
+    const members = relation.members.filter((member) =>
+      !removedMembers.has(member.ref) && !removedMembers.has(memberId(member)));
+    return members.length === relation.members.length ? [relation] : [{ ...relation, members }];
   });
   for (const id of detachedNodes) delete p.nodes[id];
+  for (const id of collapseRelations) collapseSingleOuterMultipolygon(p, id);
   for(const parent of incoming)if(!removed.has(parent.id)){
     for(const [key,target]of Object.entries(parent.extensions?.smartEndTargets||{}))
       if(removed.has(target.targetId))delete parent.extensions.smartEndTargets[key];

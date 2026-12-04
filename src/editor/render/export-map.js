@@ -6,6 +6,7 @@ import { exportLayerSelected, exportGroupName, exportStroke, exportLayerTree } f
 import { geometryVisibleAtZoom } from './tiles.js';
 import { exportDimensions } from './map-export.js';
 import { referenceCorners } from '../geometry/reference-transform.js';
+import { isAreaRing } from '../geometry/stitch.js';
 import { exportSVGReferences, hiddenSVGSourceIds } from './export-svg-source.js';
 import { editableSVGLayers } from './editable-svg.js';
 const NS = 'xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"';
@@ -107,7 +108,7 @@ export function renderExportMap(project, width, mode, options, layout = {}) {
           .map(
             (ids) =>
               ids.map((id, i) => `${i ? 'L' : 'M'}${scene.nodes[id].x} ${scene.nodes[id].y}`).join(' ') +
-              (f.geometry === 'polygon' ? 'Z' : ''),
+              (isAreaRing(f) ? 'Z' : ''),
           )
           .join(' ');
       parts.push(wrap(f, `<path data-id="${esc(f.id)}" d="${d}" stroke-width="${stroke}"/>`));

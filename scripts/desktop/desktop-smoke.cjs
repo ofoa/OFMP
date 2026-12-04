@@ -25,6 +25,11 @@ app.on('browser-window-created', (_, win) => {
     const b=model.addFeature(sample,'street',[{x:50,y:10},{x:50,y:90}],{style:{widthM:10}});
     const raster=async p=>{const image=new Image();await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=reject;image.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(renderer.exportSVG(p,1000));});const canvas=document.createElement('canvas');canvas.width=1000;canvas.height=1000;const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0);return ctx;};
     let ctx=await raster(sample);let pixel=ctx.getImageData(445,500,1,1).data;if(pixel[0]!==255||pixel[1]!==255||pixel[2]!==255)throw Error('Road fusion has a visible seam');
+    // 已知问题（2026-11-30）：数据分层后渲染优先读 project.render.entities，
+    // 这里直接改 a.style.color / b.style.color 不会生效，交点仍是白色，
+    // 下面会报 "Crossing painter order failed"。这是脚本未跟上分层模型
+    // （decda86 / origin main 均可复现），不是渲染回归。修复时应改
+    // project.render.entities[ref].style.color，或走 applyObjectStyleEdit。
     a.style.color='#ff0000';b.style.color='#0000ff';a.level=2;ctx=await raster(sample);pixel=ctx.getImageData(500,500,1,1).data;if(pixel[0]!==255||pixel[2]!==0)throw Error('Crossing painter order failed');
     const c=model.addFeature(sample,'street',[{x:10,y:10},{x:90,y:90}],{style:{widthM:10,color:'#00ff00'}});b.level=1;ctx=await raster(sample);pixel=ctx.getImageData(500,500,1,1).data;if(pixel[0]!==255||pixel[2]!==0)throw Error('Chained crossing order failed');
     const {addBridgeSpan}=await import('./src/editor/geometry/bridges.js');
