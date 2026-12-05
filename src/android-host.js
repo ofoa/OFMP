@@ -58,9 +58,10 @@
     if (!script && !event.message) return;
     void call('startupFailed', { reason: String(event.message || event.target.src).slice(0, 500) }).catch(() => {});
   }, true);
-  const acceptsKeyboard = element => element?.matches(
-    'input:not([type=button],[type=submit],[type=range],[type=checkbox],[type=radio],[type=color],[type=file],[type=hidden],[readonly]), textarea:not([readonly]), [contenteditable=true]',
-  );
+  const nonTextInputTypes = new Set(['button', 'submit', 'range', 'checkbox', 'radio', 'color', 'file', 'hidden']);
+  const acceptsKeyboard = element =>
+    element?.matches('textarea:not([readonly]), [contenteditable=true]') ||
+    element?.matches('input:not([readonly])') && !nonTextInputTypes.has(element.type);
   document.addEventListener('focusout', (event) => {
     if (!acceptsKeyboard(event.target)) return;
     requestAnimationFrame(() => {

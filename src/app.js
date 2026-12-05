@@ -6560,8 +6560,8 @@ window.addEventListener('blur', () => {
 window.addEventListener('keydown', (event) => {
   if (event.isComposing || !['Enter', 'Escape'].includes(event.key) ||
       document.querySelector('dialog[open]')) return;
-  const field = event.target.closest?.('.inspector :is(input, textarea, select, [contenteditable="true"])');
-  if (!field || (field !== document.activeElement && !field.contains(document.activeElement))) return;
+  const field = event.target.closest?.('input, textarea, select, [contenteditable="true"]');
+  if (!field?.closest('.inspector') || (field !== document.activeElement && !field.contains(document.activeElement))) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   field.blur();
@@ -8978,6 +8978,7 @@ if (mobile) {
       const drawing = mobileDrawing();
       const measuring = tool === 'measure' && !!measurement;
       bar.hidden = !['path','quick','continue-pick','point'].includes(drawing) && !measuring;
+      $('viewport').classList.toggle('android-drawing-active', !bar.hidden);
       bar.classList.toggle('android-quick-actions', drawing === 'quick');
       modes.hidden = measuring || drawing === 'quick' || drawing === 'point';
       undoNode.hidden = drawing === 'point';
@@ -9257,14 +9258,15 @@ function installAndroidSelectionBar() {
   }
   bar.append(objects, nodes, images);
   return { update() {
+    const ref = referenceSelection ? mobileImageReference() : null;
     bar.hidden = !['select', 'box'].includes(tool) || (!selected.length && !referenceSelection) ||
+      !!(referenceSelection && !ref) ||
       !!(railwayUI?.isActive() || engineeringUI?.isActive() || roadJunctionUI?.isActive() || fillUI?.isOpen());
+    bar.parentElement.classList.toggle('android-selection-active', !bar.hidden);
     if (bar.hidden) return;
     images.hidden = !referenceSelection;
     if (referenceSelection) {
       objects.hidden = nodes.hidden = true;
-      const ref = mobileImageReference();
-      if (!ref) { bar.hidden = true; return; }
       const locked = mobileImageLocked(ref);
       imageCut.disabled = imageDelete.disabled = locked;
       imageCrop.disabled = locked || !commandEnabled('cropImage');

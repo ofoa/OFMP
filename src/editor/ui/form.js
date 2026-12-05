@@ -173,6 +173,7 @@ export function showForm({
     }
   }
   if (tabs?.length) {
+    content.classList.add('form-scroll-tabbed');
     const tabBar = document.createElement('nav');
     tabBar.className = 'form-tabs';
     const panels = [];

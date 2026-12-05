@@ -55,6 +55,7 @@ try {
         & robocopy @copyArgs
         if ($LASTEXITCODE -ge 8) { throw "Could not copy Android assets ($LASTEXITCODE)" }
     }
+    Invoke-Checked 'node' @((Join-Path $PSScriptRoot 'prepare-android-legacy.mjs'), $assets)
     Push-Location $work
     try {
         $resources = Join-Path $work 'resources.zip'
@@ -65,7 +66,7 @@ try {
         Invoke-Checked (Join-Path $env:JAVA_HOME 'bin/javac.exe') @('--release', '8', '-classpath', $androidJar,
             '-d', $classes, (Join-Path $root 'android/EditorActivity.java'), (Join-Path $javaResources 'org/ofmp/editor/R.java'))
         $bytecode = @(Get-ChildItem $classes -Recurse -Filter '*.class' | Select-Object -ExpandProperty FullName)
-        Invoke-Checked (Join-Path $tools 'd8.bat') (@('--min-api', '26', '--lib', $androidJar, '--output', $dex) + $bytecode)
+        Invoke-Checked (Join-Path $tools 'd8.bat') (@('--min-api', '23', '--lib', $androidJar, '--output', $dex) + $bytecode)
         Invoke-Checked (Join-Path $env:JAVA_HOME 'bin/jar.exe') @('uf', $unsigned, '-C', $work, 'assets', '-C', $dex, 'classes.dex')
         Invoke-Checked (Join-Path $tools 'zipalign.exe') @('-f', '4', $unsigned, $aligned)
         if (!$Release -and !(Test-Path -LiteralPath $keyStore)) {

@@ -358,7 +358,8 @@ html.android-editor {
   left: 10px;
   pointer-events: none;
 }
-.android-editor body:has(.android-selection-bar:not([hidden]), .android-drawing-bar:not([hidden])) #viewport > .scale {
+.android-editor body .workspace #viewport.android-selection-active > .scale,
+.android-editor body .workspace #viewport.android-drawing-active > .scale {
   bottom: 65px;
 }
 .android-editor body.planet-overview .canvas-bar { display: none; }
@@ -391,7 +392,10 @@ html.android-editor {
   color: var(--touch-accent);
 }
 .android-editor :is(.android-primary-tools, .android-floating-tools) button:disabled { opacity: .36; }
-.android-editor :is(.android-floating-tools, .android-floating-tools button, .android-primary-tools button, .android-selection-bar > div)[hidden] {
+.android-editor .android-floating-tools[hidden],
+.android-editor .android-floating-tools button[hidden],
+.android-editor .android-primary-tools button[hidden],
+.android-editor .android-selection-bar > div[hidden] {
   display: none !important;
 }
 .android-floating-tools {
@@ -408,6 +412,7 @@ html.android-editor {
 }
 .android-map-actions {
   right: calc(var(--android-side-right) + 8px);
+  max-width: calc(var(--android-control-space) - 66px);
   max-width: max(0px, calc(var(--android-control-space) - 66px));
   overflow-x: auto;
   scrollbar-width: none;
@@ -754,27 +759,38 @@ html.android-editor {
     translate: 0 8px;
   }
 }
-.android-editor .android-tool-sheet { z-index: 21; gap: 5px; padding: 5px; }
-.android-editor body:has(.android-tool-sheet:not([hidden])) :is(.android-selection-bar, .android-drawing-bar, #engineeringOptions, .android-tool-options) {
+.android-editor .android-tool-sheet { z-index: 21; gap: 0; padding: 5px; }
+.android-editor #viewport.android-tool-sheet-open > .android-selection-bar,
+.android-editor #viewport.android-tool-sheet-open > .android-drawing-bar,
+.android-editor #viewport.android-tool-sheet-open #engineeringOptions,
+.android-editor #viewport.android-tool-sheet-open > .android-tool-options {
   opacity: 0;
   pointer-events: none;
   translate: 0 8px;
 }
-.android-editor body:has(.android-tool-sheet:not([hidden])) #viewport > .scale { visibility: hidden; }
+.android-editor #viewport.android-tool-sheet-open > .scale { visibility: hidden; }
 .android-editor .android-tool-sheet > button {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  min-width: 0;
+  width: 79px;
   width: clamp(72px, 22vw, 106px);
   height: 63px;
+  padding: 5px 3px;
   background: #b0e2d210;
   font-size: 12px;
   white-space: normal;
   line-height: 1.15;
   text-align: center;
   transition: color 110ms ease, background-color 110ms ease;
+}
+.android-editor .android-tool-sheet > button + button { margin-inline-start: 5px; }
+.android-editor .android-tool-sheet > button > span {
+  max-width: 100%;
+  margin-top: 4px;
+  overflow-wrap: break-word;
 }
 .android-editor .android-tool-sheet > button:is(.android-slide-target,.active) {
   background: #325a50;
@@ -1176,12 +1192,17 @@ html.android-editor {
 .android-settings-rows button[aria-pressed=true]::after {
   background: radial-gradient(circle at 24px 50%, #143b30 4px, transparent 5px), #9cddc3;
 }
-.android-editor :is(#projectSettings,.android-settings-page):has(.android-settings-commands:not([hidden])) .dialog-actions { display: none; }
 .android-editor :is(#projectSettings,.android-settings-page) .android-settings-rows > [hidden] { display: none; }
 .android-editor dialog.android-option-picker {
   position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 9px;
   inset: auto 0 9px;
+  width: calc(100% - 20px);
   width: min(440px, calc(100% - 20px));
+  max-width: 440px;
+  max-height: 76vh;
   max-height: min(76vh, 520px); max-height: min(76dvh, 520px);
   padding: 8px 11px 11px;
   border: 1px solid #4e6874;
@@ -1307,12 +1328,12 @@ html.android-editor {
   box-sizing: border-box;
 }
 .android-editor #viewport > :is(#engineeringOptions,.android-tool-options)[hidden] { display: none; }
-.android-editor #viewport:has(:is(#engineeringOptions,.android-tool-options):not([hidden])) > .scale { visibility: hidden; }
-.android-editor #viewport:has(> :is(#engineeringOptions,.android-tool-options):not([hidden])) > .android-selection-bar {
+.android-editor #viewport.android-options-visible > .scale { visibility: hidden; }
+.android-editor #viewport.android-options-visible > .android-selection-bar {
   visibility: hidden;
   pointer-events: none;
 }
-.android-editor #viewport:has(> .android-drawing-bar:not([hidden])) > .android-tool-options { bottom: 64px; }
+.android-editor #viewport.android-drawing-active > .android-tool-options { bottom: 64px; }
 .android-editor #viewport > #engineeringOptions {
   flex-wrap: wrap;
   max-height: none;
@@ -1760,29 +1781,30 @@ html.android-editor {
 }
 .android-editor .android-tool-settings-body { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 
-.android-editor #viewport > .android-tool-options:has([data-panel=fill], #turnoutNumber) {
-  --compact-tool-width: clamp(28px, 8vw, 40px);
+.android-editor #viewport > .android-tool-options.android-dense-options {
   gap: 2px;
 }
-.android-editor #viewport .android-tool-options:has([data-panel=fill], #turnoutNumber) button {
-  width: var(--compact-tool-width);
+.android-editor #viewport .android-tool-options.android-dense-options button {
+  width: 32px;
+  width: clamp(28px, 8vw, 40px);
 }
-.android-editor .android-tool-options :is([data-panel=fill], [data-panel=railway]:has(#turnoutNumber)) {
+.android-editor .android-tool-options.android-dense-options > .android-option-content {
   gap: 2px;
 }
 .android-editor .android-tool-options [data-panel=fill] label > select,
 .android-editor .android-tool-options #turnoutNumber {
+  width: 68px;
   width: clamp(53px, 19vw, 126px);
   max-width: 100%;
 }
 .android-editor .android-tool-options #turnoutRadius {
+  width: 50px;
   width: clamp(43px, 14vw, 76px);
   max-width: 100%;
   appearance: textfield;
 }
 .android-editor .android-tool-options #turnoutRadius::-webkit-inner-spin-button { appearance: none; }
-.android-editor .android-tool-options [data-panel=fill] label,
-.android-editor .android-tool-options [data-panel=railway]:has(#turnoutNumber) label {
+.android-editor .android-tool-options.android-dense-options label {
   flex: 0 1 auto;
 }
 
@@ -2414,7 +2436,7 @@ html.android-editor {
 .android-editor .android-settings-page .dialog-heading .dialog-close svg { width: 22px; height: 22px; }
 .android-editor :is(.android-settings-page,.android-compact-form) .dialog-heading:focus { outline: none; }
 .android-editor .android-settings-page :is(.form-tabs,.form-tab-panel) { scrollbar-width: thin; }
-.android-editor .android-settings-page .form-scroll:not(:has(.form-tabs)) {
+.android-editor .android-settings-page .form-scroll:not(.form-scroll-tabbed) {
   display: block;
   overflow: auto;
   padding: 12px;

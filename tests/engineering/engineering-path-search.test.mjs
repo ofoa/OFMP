@@ -28,6 +28,21 @@ test('an unrelated selected reference is skipped while the largest connected sel
   assert.deepEqual(result.skippedIds,['unrelated']);
   assert.ok(result.guideIds.includes('a') && result.guideIds.includes('c'));
 });
+test('the legacy route mask handles selections spanning more than 32 references', () => {
+  const disconnected = Array.from({ length: 33 }, (_, index) => line(`unused-${index}`, 1000 + index * 30));
+  const guides = [...disconnected, a, b, c, ab, bc];
+  const selected = [...disconnected.map(guide => guide.id), a.id, c.id];
+  const expected = assembleEngineeringRoute(guides, selected);
+  const nativeBigInt = globalThis.BigInt;
+  try {
+    globalThis.BigInt = undefined;
+    const actual = assembleEngineeringRoute(guides, selected);
+    assert.deepEqual(actual, expected);
+    assert.deepEqual(actual.skippedIds, disconnected.map(guide => guide.id));
+  } finally {
+    globalThis.BigInt = nativeBigInt;
+  }
+});
 test('single circle picks the shortest tangent arc through the selected position',()=>{
   const circle={id:'circle',type:'circle',center:{x:0,y:0},radius:50};
   const left={id:'left',type:'line',a:{x:50,y:-50},b:{x:50,y:-20}};

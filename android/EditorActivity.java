@@ -44,8 +44,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
+import android.system.Os;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import org.json.JSONObject;
@@ -110,8 +109,12 @@ public final class EditorActivity extends Activity {
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(true);
         web.getSettings().setSupportZoom(false);
+        java.util.regex.Matcher engine = java.util.regex.Pattern.compile("\\bChrome/(\\d+)").matcher(
+            web.getSettings().getUserAgentString());
+        // Chromium 89 added top-level await for the native editor modules.
+        final boolean legacy = engine.find() && Integer.parseInt(engine.group(1)) < 89;
         String editorUrl = ORIGIN + "/index.html?systemLocale=" +
-            Uri.encode(android.content.res.Resources.getSystem().getConfiguration().getLocales().get(0).toLanguageTag());
+            Uri.encode(java.util.Locale.getDefault().toLanguageTag());
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return !trusted(request.getUrl()) || !"/index.html".equals(request.getUrl().getPath());
@@ -137,6 +140,14 @@ public final class EditorActivity extends Activity {
                 String asset = uri.getPath().substring(1);
                 if (!asset.equals("index.html") && !asset.startsWith("src/") && !asset.startsWith("assets/")) return denied();
                 for (String part : asset.split("/")) if (part.equals("..") || part.equals(".")) return denied();
+                if (legacy && (asset.equals("index.html") || (!asset.startsWith("assets/android-legacy/") &&
+                        (asset.endsWith(".js") || asset.endsWith(".mjs") || asset.endsWith(".css"))))) {
+                    try {
+                        return new WebResourceResponse(mime(asset), null, getAssets().open("assets/android-legacy/" + asset));
+                    } catch (java.io.FileNotFoundException ignored) {
+                        // Data-only script files and the compatibility loader are shared.
+                    } catch (Exception ignored) { return denied(); }
+                }
                 try {
                     return new WebResourceResponse(mime(asset), null, getAssets().open(asset));
                 } catch (Exception ignored) { return denied(); }
@@ -213,7 +224,7 @@ public final class EditorActivity extends Activity {
         android.util.Log.e("OFMP", "Editor startup failed: " + reason);
         startupStatus.removeAllViews();
         TextView message = new TextView(this);
-        android.content.pm.PackageInfo provider = WebView.getCurrentWebViewPackage();
+        android.content.pm.PackageInfo provider = Build.VERSION.SDK_INT >= 26 ? WebView.getCurrentWebViewPackage() : null;
         message.setText(getString(R.string.startup_failed) + (provider == null ? "" : "\nWebView " + provider.versionName));
         message.setGravity(Gravity.CENTER);
         message.setTextColor(0xffe9f8ee);
@@ -353,8 +364,7 @@ public final class EditorActivity extends Activity {
                 try {
                     recoveryOutput.getFD().sync();
                     recoveryOutput.close();
-                    Files.move(recoveryStagingFile().toPath(), recovery().getBaseFile().toPath(),
-                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                    Os.rename(recoveryStagingFile().getAbsolutePath(), recovery().getBaseFile().getAbsolutePath());
                 } catch (Exception error) { abortRecoveryUpload(); throw error; }
                 recoveryOutput = null;
                 recoveryUpload = null;
@@ -521,12 +531,12 @@ public final class EditorActivity extends Activity {
     private ClipboardManager clipboard() { return getSystemService(ClipboardManager.class); }
 
     @Override protected void onPause() {
-        if (web != null) web.evaluateJavascript("window.ofmpAndroidCheckpoint?.()", null);
+        if (web != null) web.evaluateJavascript("typeof window.ofmpAndroidCheckpoint === 'function' && window.ofmpAndroidCheckpoint()", null);
         super.onPause();
     }
     @Override public void onBackPressed() {
         if (web == null) { super.onBackPressed(); return; }
-        web.evaluateJavascript("window.ofmpAndroidBack?.() ?? false", result -> {
+        web.evaluateJavascript("typeof window.ofmpAndroidBack === 'function' && window.ofmpAndroidBack()", result -> {
             if (!"true".equals(result)) moveTaskToBack(true);
         });
     }

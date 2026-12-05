@@ -112,6 +112,40 @@ function circleRoute(network, circle, spacing, selectedPoint) {
   return best;
 }
 
+function routeMasks(ids) {
+  const bitCount = mask => {
+    let count = 0;
+    for (; mask; mask &= mask - 1) count++;
+    return count;
+  };
+  if (typeof BigInt === 'function') {
+    const zero = BigInt(0), one = BigInt(1);
+    return {
+      bits: new Map(ids.map((id, i) => [id, one << BigInt(i)])),
+      zero,
+      union: (a, b) => a | b,
+      contains: (mask, subset) => (mask | subset) === mask,
+      count(mask) {
+        let count = 0;
+        for (; mask; mask &= mask - one) count++;
+        return count;
+      },
+    };
+  }
+  const words = Math.ceil(ids.length / 32);
+  return {
+    bits: new Map(ids.map((id, i) => {
+      const bit = new Uint32Array(words);
+      bit[i >>> 5] = 1 << (i & 31);
+      return [id, bit];
+    })),
+    zero: new Uint32Array(words),
+    union: (a, b) => a.map((word, i) => word | b[i]),
+    contains: (mask, subset) => mask.every((word, i) => ((word | subset[i]) >>> 0) === word),
+    count: mask => mask.reduce((total, word) => total + bitCount(word), 0),
+  };
+}
+
 export function assembleEngineeringRoute(guides, selectedIds, spacing = 2, options = {}) {
   const byId = new Map(guides.map(g => [g.id, g]));
   const selectedQuick = [...new Set(selectedIds)].map(id => byId.get(id));
@@ -149,17 +183,16 @@ export function assembleEngineeringRoute(guides, selectedIds, spacing = 2, optio
   if (requested.length === 1) return legacy;
   // An already fully selected chain is also a useful upper bound, and keeps
   // the established orientation when the shortest route has the same length.
-  const bits = new Map(requested.map((id, i) => [id, 1n << BigInt(i)]));
-  const maskFor = state => (bits.get(state.from) || 0n) | (bits.get(state.to) || 0n) | (bits.get(state.guide.id) || 0n);
-  const count = mask => { let n = 0; for (; mask; mask &= mask - 1n) n++; return n; };
+  const { bits, zero, union, contains, count } = routeMasks(requested);
+  const maskFor = state => union(union(bits.get(state.from) || zero, bits.get(state.to) || zero), bits.get(state.guide.id) || zero);
   const heap = [], distances = new Map(), labels = new Map();
   const push = item => {
     const key = `${item.state.id}:${item.mask}`;
     if ((distances.get(key) ?? Infinity) <= item.length + 1e-8) return;
     const known = labels.get(item.state.id) || [];
-    if (known.some(old => (old.mask | item.mask) === old.mask && old.length <= item.length + 1e-8)) return;
+    if (known.some(old => contains(old.mask, item.mask) && old.length <= item.length + 1e-8)) return;
     const remaining = known.filter(old => {
-      if ((old.mask | item.mask) !== item.mask || old.length < item.length - 1e-8) return true;
+      if (!contains(item.mask, old.mask) || old.length < item.length - 1e-8) return true;
       distances.delete(`${item.state.id}:${old.mask}`);
       return false;
     });
@@ -208,7 +241,7 @@ export function assembleEngineeringRoute(guides, selectedIds, spacing = 2, optio
       if (next.guide.id === state.guide.id) continue;
       const join = network.join(state, next);
       if (!join) continue;
-      push({ state: next, mask: item.mask | maskFor(next), length: item.length + join.length + next.length,
+      push({ state: next, mask: union(item.mask, maskFor(next)), length: item.length + join.length + next.length,
         previous: item, join: join.points, start: item.start });
     }
   }

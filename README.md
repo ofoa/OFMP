@@ -11,7 +11,7 @@ OFMP 是一个离线运行的架空地图编辑器，提供平面地图、星球
 
 macOS 测试包分为 Apple Silicon（arm64）和 Intel（x64）。解压 ZIP 后打开 `OFMP.app`。测试包采用临时签名，尚未通过 Apple 公证。如果被系统拦截，在“系统设置 → 隐私与安全性”中对这个应用选择“仍要打开”。
 
-Windows 桌面构建运行 `build-and-package.cmd`，便携程序位于 `release/native/OFMP-win32-x64/`。Linux 下运行 ./build-and-package.sh。Android 构建需要 Android SDK、Build Tools 和 JDK，从仓库根目录运行 `powershell -ExecutionPolicy Bypass -File scripts/build/build-android.ps1`，输出为 `release/android/OFMP-debug.apk`。有多个设备时，用 `adb -s <serial> install -r release/android/OFMP-debug.apk` 选择安装目标。发行产物由构建生成，Git 忽略 `release/`。
+Windows 桌面构建运行 `build-and-package.cmd`，便携程序位于 `release/native/OFMP-win32-x64/`。Linux 下运行 ./build-and-package.sh。Android 构建需要 Android SDK、Build Tools、JDK 和 Node.js。先运行 `npm ci` 安装生成旧 WebView 兼容资源所需的依赖，再从仓库根目录运行 `powershell -ExecutionPolicy Bypass -File scripts/build/build-android.ps1`。输出为 `release/android/OFMP-debug.apk`。有多个设备时，用 `adb -s <serial> install -r release/android/OFMP-debug.apk` 选择安装目标。发行产物由构建生成，Git 忽略 `release/`。
 
 ### 开发
 ```powershell
@@ -39,7 +39,7 @@ The release provides Windows x64, Linux x64 and Android builds. Extract the desk
 
 macOS test builds are available for Apple Silicon (arm64) and Intel (x64). Extract the ZIP and open `OFMP.app`. The test builds are ad hoc signed and have not been notarized by Apple. If macOS blocks the app, use Open Anyway for this app in System Settings → Privacy & Security.
 
-On Windows, run `build-and-package.cmd` to build the portable desktop app under `release/native/OFMP-win32-x64/`. On Linux, run ./build-and-package.sh. For Android, install the Android SDK, Build Tools, and a JDK, then run `powershell -ExecutionPolicy Bypass -File scripts/build/build-android.ps1` from the repository root. The output is `release/android/OFMP-debug.apk`. If several devices are connected, use `adb -s <serial> install -r release/android/OFMP-debug.apk` to choose a target. Build outputs under `release/` are ignored by Git.
+On Windows, run `build-and-package.cmd` to build the portable desktop app under `release/native/OFMP-win32-x64/`. On Linux, run ./build-and-package.sh. For Android, install the Android SDK, Build Tools, a JDK, and Node.js. Run `npm ci` to install the dependencies used to generate older WebView assets, then run `powershell -ExecutionPolicy Bypass -File scripts/build/build-android.ps1` from the repository root. The output is `release/android/OFMP-debug.apk`. If several devices are connected, use `adb -s <serial> install -r release/android/OFMP-debug.apk` to choose a target. Build outputs under `release/` are ignored by Git.
 
 ### Development
 ```powershell
