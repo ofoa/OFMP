@@ -2152,6 +2152,8 @@ function renderEditorOverlays(renderScale) {
       lines.push(
         `<circle cx="${q.x}" cy="${q.y}" r="${1.5 / renderScale}" fill="white" stroke="#2e8565" stroke-width="${1 / renderScale}"/>`,
       );
+    if (previewHover && drag?.type !== 'freehand')
+      lines.push(drawingMetricsMarkup(draft.at(-1), previewHover, renderScale));
   }
   if (drag?.type === 'freehand' && drag.moved) {
     lines.push(freehandMarkup());
@@ -4238,13 +4240,31 @@ function appendDraftPoint(q) {
   }
   render();
 }
+function drawingMetricsMarkup(start, end, renderScale) {
+  const { showDrawingDistance, showDrawingBearing } = settings(project);
+  if ((!showDrawingDistance && !showDrawingBearing) || !cursorOnMap || !cursorWorld ||
+      mobileDrawing() !== 'path' || isCircleCategory(active, project) || fillUI?.isDrawing() || railwayUI?.isActive() ||
+      administrativeUI?.isSetting() || orthogonalDirectionPicking) return '';
+  const dx = end.x - start.x, dy = end.y - start.y;
+  const distance = Math.hypot(dx, dy);
+  if (!distance) return '';
+  // Canvas north is negative Y. A direction angle increases clockwise from north.
+  const bearing = ((Math.round(Math.atan2(dx, -dy) * 1800 / Math.PI) + 3600) % 3600) / 10;
+  const text = [showDrawingDistance && `${distance.toFixed(1)} m`,
+    showDrawingBearing && `${bearing.toFixed(1)} °`].filter(Boolean).join('  ');
+  const margin = Math.min(view.w / 2, (text.length * 3.8 + 4) / renderScale);
+  const x = Math.max(view.x + margin, Math.min(view.x + view.w - margin, cursorWorld.x));
+  const y = Math.min(view.y + view.h - 4 / renderScale, cursorWorld.y + (mobile ? 34 : 20) / renderScale);
+  return `<g data-drawing-metrics pointer-events="none" text-anchor="middle" font-size="${13 / renderScale}"><text x="${x}" y="${y}" fill="#fff" stroke="#fff" stroke-width="${3 / renderScale}" stroke-linejoin="round" aria-hidden="true">${text}</text><text x="${x}" y="${y}" fill="#111">${text}</text></g>`;
+}
 function freehandMarkup() {
   if (drag?.type !== 'freehand' || !drag.moved) return '';
   const points = orthogonalDrawing && !modifierDown(settings(project).drawSnapModifier)
     ? [...(draft.length ? [draft.at(-1)] : []),drag.first,
       orthogonalSnap(orthogonalVertices([...draft,drag.first]),drag.points.at(-1),12/scale(),orthogonalReference,orthogonalDistance)]
     : [...(draft.length ? [draft.at(-1)] : []), ...drag.points];
-  return `<polyline data-freehand-preview="true" points="${points.map((p) => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="#2366a0" stroke-width="${2 / scale()}"/>`;
+  const previewScale = scale();
+  return `<g data-freehand-preview="true" pointer-events="none"><polyline points="${points.map((p) => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="#2366a0" stroke-width="${2 / previewScale}"/>${drawingMetricsMarkup(drag.first, points.at(-1), previewScale)}</g>`;
 }
 function scheduleFreehandPreview() {
   if (freehandPreviewFrame !== null) return;
@@ -4279,7 +4299,7 @@ function finishFreehand(stroke, q) {
   const raw = [...stroke.points];
   raw[0] = start;
   raw[raw.length - 1] = end;
-  const fitted = smoothFreehand(raw, stroke.scale);
+  const fitted = smoothFreehand(raw, stroke.scale, settings(project).freehandDetail);
   if (fitted.length < 2) return;
   fitted[0] = { ...start };
   fitted[fitted.length - 1] = { ...end };
@@ -5048,7 +5068,10 @@ map.addEventListener('pointermove', (e) => {
     scheduleRender();
   }
 });
-map.addEventListener('pointerleave', () => { cursorOnMap = false; });
+map.addEventListener('pointerleave', () => {
+  cursorOnMap = false;
+  $('overlay').querySelector('[data-drawing-metrics]')?.remove();
+});
 function endDrag() {
   const movedCamera = drag?.type === 'pan' && drag.moved;
   let committedObjects = false;

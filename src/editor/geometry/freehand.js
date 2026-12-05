@@ -2,6 +2,7 @@ import { simplifyPolylinePoints } from './simplify.js';
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const point = ({ x, y }) => ({ x, y });
+const detailSpacing = { detail: 0.55, balanced: 1, smooth: 1.8 };
 
 // Uniform arc-length samples keep the result independent of pointer event
 // frequency. Small screen-space windows remove hand tremor, not whole bends.
@@ -84,8 +85,9 @@ function flatten(a, b, c, d, tolerance, result, depth = 0) {
   flatten(middle, bcd, cd, d, tolerance, result, depth + 1);
 }
 
-export function smoothFreehand(points, scale = 1) {
+export function smoothFreehand(points, scale = 1, detail = 'balanced') {
   const unit = 1 / Math.max(1e-9, Number.isFinite(scale) ? scale : 1);
+  const spacing = unit * (detailSpacing[detail] ?? 1);
   const clean = [];
   for (const p of points) {
     if (!Number.isFinite(p?.x) || !Number.isFinite(p?.y)) continue;
@@ -94,10 +96,10 @@ export function smoothFreehand(points, scale = 1) {
   if (clean.length < 3) return clean;
   const length = clean.reduce((sum, p, i) => sum + (i ? distance(clean[i - 1], p) : 0), 0);
   // Bounded sampling protects long strokes without dropping their endpoints.
-  const step = Math.max(2 * unit, length / 8192);
+  const step = Math.max(2 * spacing, length / 8192);
   let samples = resample(clean, step);
-  samples = filter(filter(samples, 1.5 * unit), 1.5 * unit);
-  const anchors = resample(samples, Math.max(6 * unit, step * 3), true);
+  samples = filter(filter(samples, 1.5 * spacing), 1.5 * spacing);
+  const anchors = resample(samples, Math.max(6 * spacing, step * 3), true);
   const closed = distance(clean[0], clean.at(-1)) < .05 * unit && length > 24 * unit;
   const result = [point(anchors[0])];
   for (let i = 1; i < anchors.length; i++) {
@@ -105,14 +107,14 @@ export function smoothFreehand(points, scale = 1) {
     const start = tangent(anchors[i - 2] || (closed ? anchors.at(-2) : null), a, d);
     const end = tangent(a, d, anchors[i + 1] || (closed ? anchors[1] : null));
     flatten(a, { x: a.x + start.x / 3, y: a.y + start.y / 3 },
-      { x: d.x - end.x / 3, y: d.y - end.y / 3 }, d, .35 * unit, result);
+      { x: d.x - end.x / 3, y: d.y - end.y / 3 }, d, .35 * spacing, result);
   }
   result[0] = point(clean[0]);
   result[result.length - 1] = point(clean.at(-1));
-  if (result.length <= 512) return simplifyPolylinePoints(result, .25 * unit);
+  if (result.length <= 512) return simplifyPolylinePoints(result, .25 * spacing);
   const compact = [];
   for (let from = 0; from < result.length - 1; from += 255) {
-    const part = simplifyPolylinePoints(result.slice(from, from + 256), .25 * unit);
+    const part = simplifyPolylinePoints(result.slice(from, from + 256), .25 * spacing);
     compact.push(...(from ? part.slice(1) : part));
   }
   return compact;

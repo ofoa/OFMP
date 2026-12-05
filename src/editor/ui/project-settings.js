@@ -173,7 +173,7 @@ export function projectSettings(p, apply, cancel, fitContent, commands) {
         { heading: '工程' }, ...['engineeringReverseRadiusInput', 'engineeringBisectorSnapping', 'engineeringRadiusLabels',
           'quickPreviewContinuations', ...quickPreviewOptions.map(([id]) => id)].map(id => byId.get(id)),
       ] },
-      { label:'界面', fields:interfaceSettingFields(s, { mobile }) },
+      { label:'界面与绘制', fields:interfaceSettingFields(s, { mobile }) },
       { label: '选择与吸附', fields: [...tab('选择与吸附', '框选与输入', [
         'boxFreeform', 'boxSameLayer', 'boxSameSublayer', 'boxFullyInside',
         'autoMultiSelectEngineering', 'autoMultiSelectTurnout',

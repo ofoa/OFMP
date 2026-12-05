@@ -8,6 +8,15 @@ export const INTERFACE_COMPONENTS = [
       options: [['high', '清晰'], ['balanced', '均衡'], ['fast', '流畅']] }],
   },
   {
+    heading: '绘制选项',
+    fields: [
+      { id: 'freehandDetail', label: '手绘路径精细度', type: 'select', default: 'balanced',
+        options: [['smooth', '更平滑'], ['balanced', '均衡'], ['detail', '保留细节']] },
+      { id: 'showDrawingDistance', label: '绘制时显示距离', type: 'checkbox', default: false },
+      { id: 'showDrawingBearing', label: '绘制时显示方向角', type: 'checkbox', default: false },
+    ],
+  },
+  {
     heading: '快捷键提示',
     id: 'showShortcutHints',
     selector: '#hint',

@@ -34,6 +34,20 @@ test('resampling handles unequal pointer rates without changing the traced shape
   assert.ok(a.every((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y) < 1e-8));
 });
 
+test('freehand detail preserves more of the gesture without moving its endpoints', () => {
+  const raw = Array.from({ length: 351 }, (_, i) => ({
+    x: i, y: 16 * Math.sin(i / 36) + 3.5 * Math.sin(i / 3.5),
+  }));
+  const paths = ['smooth', 'balanced', 'detail'].map(detail => smoothFreehand(raw, 1, detail));
+  assert.deepEqual(paths[1], smoothFreehand(raw));
+  for (const path of paths) {
+    assert.deepEqual(path[0], raw[0]);
+    assert.deepEqual(path.at(-1), raw.at(-1));
+  }
+  assert.ok(paths[0].length < paths[1].length && paths[1].length < paths[2].length);
+  assert.ok(length(paths[0]) < length(paths[1]) && length(paths[1]) < length(paths[2]));
+});
+
 test('smoothing is screen-space consistent across map scales', () => {
   const raw = Array.from({ length: 151 }, (_, i) => ({ x: i, y: 20 * Math.sin(i / 25) + Math.sin(i * 2) }));
   const a = smoothFreehand(raw, 1), b = smoothFreehand(raw.map(p => ({ x: p.x * 1000, y: p.y * 1000 })), .001);

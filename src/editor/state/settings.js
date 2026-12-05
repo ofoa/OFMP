@@ -352,6 +352,8 @@ const numericRanges = {
 export function validateSettings(v, invalid = settingsError) {
   if (v.renderQuality !== undefined && !Object.hasOwn(RENDER_QUALITY_SCALE, v.renderQuality))
     invalid('renderQuality', '渲染质量设置无效');
+  if (v.freehandDetail !== undefined && !['smooth', 'balanced', 'detail'].includes(v.freehandDetail))
+    invalid('freehandDetail', '手绘路径精细度设置无效');
   for (const [key, [min, max]] of Object.entries(numericRanges))
     if (v[key] !== undefined && (!Number.isFinite(v[key]) || v[key] < min || v[key] > max))
       invalid(key, '项目设置数值无效：' + key);
