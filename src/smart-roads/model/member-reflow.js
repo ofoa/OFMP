@@ -12,6 +12,7 @@ import { manualIntervals, bindSourceNodeIds, sourceLinkId, captureGeneratedMembe
 import { persistentSmartPart, smartMemberParts, smartMemberViews } from './smart-member.js';
 import { reverseDirection } from '../../editor/model/properties.js';
 import { syncDetachedRoadParts } from './profile.js';
+import { liveMemberEndpointPeers, restoreLegacyMemberEndpoints } from './member-attachments.js';
 
 const EPSILON = 1e-7;
 const roadBandRoles = new Set(['main', 'side', 'area', 'path']);
@@ -184,6 +185,7 @@ function reconcileInheritedPath(
   child,
   part,
   expected,
+  changed,
   nodeOwners = null,
   svgNodes = null,
   lookup = null,
@@ -194,7 +196,7 @@ function reconcileInheritedPath(
   const oldNodes = [...child.nodes];
   const oldNodeSet = new Set(oldNodes);
   const oldBaseline = Array.isArray(part.baseline) ? part.baseline : [];
-  const oldFractions = new Map(oldBaseline.map((entry) => [entry.nodeId, entry.fraction]));
+  const oldEntries = new Map(oldBaseline.map((entry) => [entry.nodeId, entry]));
   const planned = expected.points.map((point, index) => ({
     x: point.x,
     y: point.y,
@@ -208,9 +210,26 @@ function reconcileInheritedPath(
   const boundaryNodes = new Set(
     (child.spans || []).flatMap((span) => [span.from, span.to]).filter((id) => oldNodeSet.has(id)),
   );
-  for (const id of boundaryNodes) {
-    const entry = oldBaseline.find((point) => point.nodeId === id);
-    if (!entry || (entry.sourceLinkId && bySource.has(entry.sourceLinkId))) continue;
+  const endpointPeers = new Map();
+  for (const id of oldNodes) {
+    const peers = liveMemberEndpointPeers(project, child, id, lookup);
+    if (peers.length) endpointPeers.set(id, peers);
+  }
+  for (const id of new Set([...boundaryNodes, ...endpointPeers.keys()])) {
+    let entry = oldEntries.get(id);
+    const sourcePoint = entry?.sourceLinkId && bySource.get(entry.sourceLinkId);
+    if (sourcePoint) {
+      if (endpointPeers.has(id)) retainedAnchors.set(sourcePoint, id);
+      continue;
+    }
+    if (!entry && endpointPeers.has(id)) {
+      const hit = nearestOnPoints(oldBaseline, project.nodes[id]);
+      if (hit) {
+        const start = oldBaseline[hit.index].fraction, end = oldBaseline[hit.index + 1].fraction;
+        entry = { fraction: start + (end - start) * hit.t };
+      }
+    }
+    if (!entry) continue;
     const before = oldBaseline
         .filter((point) => point.fraction <= entry.fraction && bySource.has(point.sourceLinkId))
         .at(-1),
@@ -221,10 +240,11 @@ function reconcileInheritedPath(
           ((entry.fraction - before.fraction) / (after.fraction - before.fraction)) *
             (bySource.get(after.sourceLinkId).fraction - bySource.get(before.sourceLinkId).fraction)
         : entry.fraction;
-    const point = { ...atDistance(expected, Math.max(0, Math.min(1, fraction)) * expected.length), fraction };
-    // Keep only coordinates and the local station in the durable baseline.
-    const anchor = { x: point.x, y: point.y, fraction: point.fraction };
-    planned.push(anchor);
+    const coincident = endpointPeers.has(id) &&
+      planned.find(point => Math.abs(point.fraction - fraction) <= EPSILON && !retainedAnchors.has(point));
+    const point = coincident || atDistance(expected, Math.max(0, Math.min(1, fraction)) * expected.length);
+    const anchor = coincident || { x: point.x, y: point.y, fraction };
+    if (!coincident) planned.push(anchor);
     retainedAnchors.set(anchor, id);
   }
   planned.sort((a, b) => a.fraction - b.fraction);
@@ -278,8 +298,9 @@ function reconcileInheritedPath(
     if (blocks.some((block) => point.fraction >= block.from - EPSILON && point.fraction <= block.to + EPSILON))
       continue;
     const source = point.sourceLinkId || point.sourceNodeId;
+    const anchorId = retainedAnchors.get(point);
     let id =
-      retainedAnchors.get(point) ||
+      anchorId ||
       inherited.get(source)?.find((candidate) => !used.has(candidate) && !manualNodes.has(candidate));
     if (!id && (index === 0 || index === expected.points.length - 1)) {
       const endpoint = index === 0 ? oldNodes[0] : oldNodes.at(-1);
@@ -295,11 +316,20 @@ function reconcileInheritedPath(
       id = null;
     if (!id) id = crypto.randomUUID();
     used.add(id);
+    const peers = endpointPeers.get(anchorId);
     project.nodes[id] = {
+      ...(peers ? previous : {}),
       x: point.x,
       y: point.y,
-      ...(retainedAnchors.has(point) ? { generatedBy: 'structure-boundary' } : {}),
+      ...(boundaryNodes.has(anchorId) && !point.sourceLinkId ? { generatedBy: 'structure-boundary' } : {}),
     };
+    if (peers) for (const peer of peers) {
+      const endpoint = project.nodes[peer.node];
+      if (endpoint.x === point.x && endpoint.y === point.y) continue;
+      endpoint.x = point.x;
+      endpoint.y = point.y;
+      changed.add(peer.road);
+    }
     nodes.push(id);
     baseline.push({ ...point, nodeId: id });
   }
@@ -311,8 +341,8 @@ function reconcileInheritedPath(
     ).nodeId;
   child.spans = (child.spans || []).flatMap((span) => {
     const from =
-      !oldNodeSet.has(span.from) || used.has(span.from) ? span.from : nearestNode(oldFractions.get(span.from) ?? 0);
-    const to = !oldNodeSet.has(span.to) || used.has(span.to) ? span.to : nearestNode(oldFractions.get(span.to) ?? 1);
+      !oldNodeSet.has(span.from) || used.has(span.from) ? span.from : nearestNode(oldEntries.get(span.from)?.fraction ?? 0);
+    const to = !oldNodeSet.has(span.to) || used.has(span.to) ? span.to : nearestNode(oldEntries.get(span.to)?.fraction ?? 1);
     return from === to ? [] : [{ ...span, from, to }];
   });
   child.nodes = nodes;
@@ -341,7 +371,7 @@ export function reflowSmartRoadMembers(project, parent, context = null, prepared
   // member with the same source interval. Avoid the full duplicate scan on
   // that hot path while retaining it for mode/band changes.
   const removed = context?.skipDedupe ? new Set() : removeCoincidentMembers(project, parent, children);
-  const changed = [],
+  const changed = new Set(),
     expectedCache = new Map();
   const members = children.filter((child) => {
     const part = persistentSmartPart(child);
@@ -353,13 +383,17 @@ export function reflowSmartRoadMembers(project, parent, context = null, prepared
   // Index only this family's existing nodes once. Querying every object for
   // every moved vertex made copy-on-write unnecessarily expensive on maps.
   const relevant = new Set(members.flatMap((child) => child.nodes)),
-    liveOwners = new Map();
-  for (const owner of project.features)
+    liveOwners = new Map(), roadsById = new Map();
+  for (const owner of project.features) {
+    if (!context?.lookup) roadsById.set(owner.id, owner);
     for (const id of owner.nodes || [])
       if (relevant.has(id)) {
         if (!liveOwners.has(id)) liveOwners.set(id, []);
         liveOwners.get(id).push(owner);
       }
+  }
+  const lookup = context?.lookup || (id => roadsById.get(id));
+  restoreLegacyMemberEndpoints(project, members, project.features);
   for (const child of children) {
     if (removed?.has(child)) continue;
     const part = persistentSmartPart(child);
@@ -388,16 +422,17 @@ export function reflowSmartRoadMembers(project, parent, context = null, prepared
         child,
         part,
         expected,
+        changed,
         context?.nodeOwners,
         context?.svgNodes,
-        context?.lookup,
+        lookup,
         manual,
         liveOwners,
       )
     )
-      changed.push(child.id);
+      changed.add(child.id);
   }
-  return changed;
+  return [...changed];
 }
 
 // Repeated materialisation used to leave two inherited copies of the same

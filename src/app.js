@@ -9,6 +9,7 @@ import {isAdministrativePlace,isAdministrativeBoundary,adminLevel,boundaryCatego
   setAdminRelation,maintainAdministrativeBoundaries,primeAdministrativeTopology,remapAdministrativeSelection} from './editor/model/administrative-boundaries.js';
 import { issueMarker } from './editor/render/issue-marker.js';
 import { snapTargetPath, rememberEndTarget } from './smart-roads/geometry/end-target.js';
+import { bindSmartMemberEndpoint } from './smart-roads/model/member-attachments.js';
 import { showLayerOpacity } from './editor/ui/layer-opacity.js';
 import { orthogonalSnap } from './editor/input/bindings.js';
 import { COMMAND_SHORTCUTS, TAB_COMMANDS } from './editor/input/command-shortcuts.js';
@@ -594,6 +595,7 @@ function invalidateScene({pointOnly = false,appendOnly = false,unchangedRoads=fa
       project,
       revision,
       [...(drag.type === 'objects' ? drag.ids || [] : [drag.featureId, ...(drag.smartSourceIds || [])]),
+        ...(drag.smartRoadChanges || []),
         ...(platformsChanged ? project.features.filter(f=>f.extensions?.railwayPlatform&&!f.extensions.platformLocked).map(f=>f.id) : [])],
       draggedNodes, nodeOwnershipUnchanged,
     );
@@ -1728,6 +1730,7 @@ function renderFastDragOverlay(gesture = drag) {
   // Shared nodes and smart members are part of the same changed geometry.
   // Derive just these families, retaining local member edits and source ids.
   for (const id of drag.smartSourceIds || []) ids.add(id);
+  for (const id of drag.smartRoadChanges || []) ids.add(id);
   const changedNodes = drag.type === 'node' ? [...(drag.ids || []), drag.id] : [];
   for (const id of changedNodes)
     for (const owner of tileCache.sourceNodeOwners?.get(id) || []) ids.add(owner);
@@ -4336,6 +4339,11 @@ function connectedNewRoad(f) {
 function connectRoadWithSmartMembers(feature) {
   connectSmartRoadCrossings(project, feature, roadCrossingContext(feature));
 }
+function reflowDraggedSmartRoad(source, preview = false) {
+  const ids = reflowSmartRoadMembers(project, source, smartReflowContext(source, { skipDedupe: preview }));
+  drag.smartRoadChanges ??= new Set();
+  for (const id of ids) drag.smartRoadChanges.add(id);
+}
 map.addEventListener('pointerdown', (e) => {
   activeDragPerf = window.__ofmpPerformanceProbe
     ? { started: performance.now(), moves: 0, snapCalls: 0, snapMs: 0, renderMs: 0, renderRequests: 0,
@@ -5017,7 +5025,7 @@ map.addEventListener('pointermove', (e) => {
       if (liveSmartPreview && frameDue)
         for (const id of drag.smartSourceIds || []) {
           const source = featureById(id);
-          if (source) reflowSmartRoadMembers(project, source, smartReflowContext(source, { skipDedupe: true }));
+          if (source) reflowDraggedSmartRoad(source, true);
         }
       snapHit = snapped;
       drag.moved = true;
@@ -5052,7 +5060,7 @@ map.addEventListener('pointermove', (e) => {
     if (liveSmartPreview && frameDue)
       for (const id of drag.smartSourceIds || []) {
         const source = featureById(id);
-        if (source) reflowSmartRoadMembers(project, source, smartReflowContext(source, { skipDedupe: true }));
+        if (source) reflowDraggedSmartRoad(source, true);
       }
     drag.moved = true;
     snapHit = drag.snap;
@@ -5192,6 +5200,8 @@ function endDrag() {
         draggedEndpointAtEnd = f?.nodes?.at(-1) === drag.id;
       if (drag.snap && (drag.ids || []).length <= 1) {
         const target = commitSnap(project, drag.snap, f);
+        if (draggedEndpointAtStart || draggedEndpointAtEnd)
+          bindSmartMemberEndpoint(project, f, drag.id, target.smartMemberAttachment);
         sharedSnap = !!target.id;
         if (target.id && target.id !== drag.id) {
           const replacement = new Map([[drag.id, target.id]]);
@@ -5215,7 +5225,7 @@ function endDrag() {
       for (const id of drag.smartSourceIds || []) {
         const source = featureById(id);
         if (source) {
-          reflowSmartRoadMembers(project, source, smartReflowContext(source));
+          reflowDraggedSmartRoad(source);
           connectSmartRoadCrossings(project, source, roadCrossingContext(source));
         }
       }
@@ -5393,6 +5403,14 @@ function finish(closeArea = false) {
       const first = f.nodes[0],
         last = f.nodes.at(-1);
       remapNodes(f, new Map([[last, first]]));
+    }
+    if (f.geometry === 'line') {
+      if (!continuing || continuing.atStart) {
+        const point = continuing ? points.at(-1) : points[0];
+        bindSmartMemberEndpoint(project, f, f.nodes[0], point?.smartMemberAttachment);
+      }
+      if (!continuing?.atStart)
+        bindSmartMemberEndpoint(project, f, f.nodes.at(-1), points.at(-1)?.smartMemberAttachment);
     }
     connectedNewRoad(f);
     if(isAdministrativeBoundary(f,project)) {

@@ -14,7 +14,8 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
   const state = () => run('window.__ofmpInputDebug()');
   wc.on('console-message', (_, level, message) => { if (level >= 2) console.error('Renderer:', message); });
   const button = async selector => {
-    const q = await run(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing '+${JSON.stringify(selector)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    const q = await run(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+    assert.ok(q, 'Missing ' + selector);
     await input.click(q); await wait();
   };
   const choose = async id => {
@@ -49,6 +50,60 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
   };
   try {
     await fs.mkdir(output, { recursive: true }); win.setSize(1500, 1000); wc.focus(); await wait(600);
+    await check('smart road drag keeps the newly drawn side road attached', async () => {
+      await load(`p.defaults.primary.smartRoadEnabled=true;
+        p.defaults.street={smartRoadEnabled:false};
+        const {connectSmartRoadCrossings}=await import('./src/smart-roads/model/smart-topology.js');
+        const axis=addFeature(p,'primary',[{x:200,y:400},{x:450,y:400},{x:800,y:400}]);
+        connectSmartRoadCrossings(p,axis);
+        const member=p.features.find(f=>f.extensions?.smartPart?.parent===axis.id&&f.extensions.smartPart.band==='forward');
+        window.junctionFixture={axis:axis.id,member:member.id,y:p.nodes[member.nodes[0]].y};`);
+      const { axis, y } = await run('junctionFixture');
+      const inspect = () => run(`(()=>{
+        const p=drawingFixture,{axis,member}=junctionFixture;
+        const source=p.features.find(f=>f.id===axis),child=p.features.find(f=>f.id===member),branch=p.features.find(f=>f.category==='street');
+        const end=branch&&p.nodes[branch.nodes.at(-1)];
+        return {axis:p.nodes[source.nodes[1]],end,
+          matches:end&&child.nodes.some(n=>n!==branch.nodes.at(-1)&&Math.hypot(p.nodes[n].x-end.x,p.nodes[n].y-end.y)<1e-6),
+          bound:child.nodes.some(n=>p.nodes[n].crossingPeers?.some(peer=>peer.endpoint&&peer.road===branch?.id))};
+      })()`);
+      await choose('street'); await input.key('Tab');
+      await input.click(await at(520, y + 110)); await input.click(await at(520, y)); await input.key('Enter'); await wait();
+      const before=await inspect();
+      assert.ok(before.bound && before.matches, JSON.stringify(before));
+      await input.click(await at(448,400));
+      assert.ok((await state()).selected.includes(axis));
+      await input.drag(await at(450,400),await at(450,305));
+      const after=await inspect();
+      assert.ok(Math.abs(after.axis.y-before.axis.y)>50, JSON.stringify(after));
+      assert.ok(after.bound && after.matches && Math.abs(after.end.y-before.end.y)>30, JSON.stringify(after));
+      const branchEnd = async () => (await state()).featureNodes.find(f=>f.category==='street').points.at(-1);
+      await input.keyDown('Control'); await input.key('z'); await input.keyUp('Control'); await wait();
+      assert.deepEqual(await branchEnd(), before.end);
+      await input.keyDown('Control'); await input.keyDown('Shift'); await input.key('z');
+      await input.keyUp('Shift'); await input.keyUp('Control'); await wait();
+      assert.deepEqual(await branchEnd(), after.end);
+    });
+    await check('drawing metrics follow the ordinary line and polygon previews', async () => {
+      const readout = () => run("document.querySelector('[data-drawing-metrics] text:last-child')?.textContent ?? null");
+      for (const [category, distance, bearing] of [
+        ['primary', false, false], ['primary', true, false], ['water', false, true], ['water', true, true],
+      ]) {
+        await load(`Object.assign(p.extensions.display,{showDrawingDistance:${distance},showDrawingBearing:${bearing}})`);
+        await choose(category); await input.key('Tab');
+        await input.click(await at(300, 350)); await input.move(await at(450, 350)); await wait();
+        const label = await readout();
+        if (!distance && !bearing) assert.equal(label, null);
+        else {
+          assert.equal(label.includes(' m'), distance);
+          assert.equal(label.includes(' °'), bearing);
+          if (distance) assert.ok(Math.abs(parseFloat(label) - 150) < 2, label);
+          if (bearing) assert.match(label, /90\.0 °$/);
+        }
+        await input.key('Escape'); await wait();
+        assert.equal(await readout(), null);
+      }
+    });
     for (const category of ['primary', 'water']) for (const finish of ['Enter', 'Escape'])
       await check(`${category} draft ${finish} commits all clicked vertices`, async () => {
         await load(); await choose(category); await input.key('Tab');
@@ -92,9 +147,10 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     });
     const circleLayer = `p.extensions.customLayers=[{id:'custom_test_circle',name:'测试圆形图层',group:'自定义',geometry:'polygon',order:20,drawMode:'circle'}]`;
     await check('custom circle layer uses engineering radius interaction and commits a circle object', async () => {
-      await load(circleLayer); await choose('custom_test_circle'); await input.key('Tab');
+      await load(circleLayer + ';p.extensions.display.showDrawingDistance=true'); await choose('custom_test_circle'); await input.key('Tab');
       await input.click(await at(400, 350)); await input.move(await at(550, 350)); await wait();
       assert.ok(await run(`!!document.querySelector('.engineering-radius-prompt:not([hidden]) input')`));
+      assert.equal(await run("!!document.querySelector('[data-drawing-metrics]')"), false);
       await shot('circle-radius', '.engineering-radius-prompt:not([hidden])');
       await input.keyDown('Control'); await input.key('a'); await input.keyUp('Control');
       await wc.debugger.sendCommand('Input.insertText', { text: '120' }); await input.key('Enter'); await wait();

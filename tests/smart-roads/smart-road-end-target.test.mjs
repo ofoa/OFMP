@@ -16,7 +16,73 @@ import { nearestOnPoints, measure } from '../../src/editor/geometry/line-math.js
 import { reverseDirection } from '../../src/editor/model/properties.js';
 import { reverseSmartMember } from '../../src/smart-roads/model/member-reflow.js';
 import { captureGeneratedMemberNodes } from '../../src/smart-roads/model/manual-sections.js';
+import { commitSnap } from '../../src/editor/geometry/geometry.js';
+import { bindSmartMemberEndpoint } from '../../src/smart-roads/model/member-attachments.js';
 globalThis.crypto ??= webcrypto;
+
+for (const mode of ['legacy', 'saved', 'existing vertex'])
+test(`${mode} snapped side-road endpoint follows a reflow without freezing the smart member`, () => {
+  const project = createProject();
+  const axis = addFeature(project, 'primary', [0, 100, 200, 300].map(x => ({ x, y: 50 })));
+  connectSmartRoadCrossings(project, axis);
+  const member = project.features.find(feature => feature.extensions?.smartPart?.parent === axis.id);
+  const y = project.nodes[member.nodes[0]].y;
+  const x = mode === 'existing vertex' ? 100 : 150;
+  const snapped = commitSnap(project, { kind: 'segment', targetId: member.id, x, y },
+    { geometry: 'line', category: 'street', level: 0, structure: 'ground' });
+  const branch = addFeature(project, 'street', [{ x, y: y + 40 }, snapped], {
+    extensions: { smartRoad: { enabled: false } },
+  });
+  if (mode !== 'legacy')
+    bindSmartMemberEndpoint(project, branch, branch.nodes.at(-1), snapped.smartMemberAttachment);
+  connectSmartRoadCrossings(project, branch);
+  const saved = validateProject(JSON.parse(JSON.stringify(project)));
+  const [savedAxis, savedMember, savedBranch] = [axis, member, branch].map(original =>
+    saved.features.find(feature => feature.id === original.id));
+  const endpointId = savedBranch.nodes.at(-1), other = { ...saved.nodes[savedBranch.nodes[0]] };
+  saved.nodes[savedAxis.nodes[1]].y -= 12;
+  const changed = reflowSmartRoadMembers(saved, savedAxis);
+
+  const expected = expectedMemberPath(saved, savedAxis, savedMember.extensions.smartPart);
+  assert.ok(savedMember.nodes.every(id => nearestOnPoints(expected, saved.nodes[id]).d < 1e-6));
+  const endpoint = saved.nodes[endpointId];
+  assert.ok(Math.abs(endpoint.y - y) > 1);
+  assert.ok(savedMember.nodes.some(id => id !== endpointId &&
+    Math.hypot(saved.nodes[id].x - endpoint.x, saved.nodes[id].y - endpoint.y) < 1e-6));
+  assert.ok(changed.includes(savedBranch.id));
+  assert.deepEqual(saved.nodes[savedBranch.nodes[0]], other);
+
+  // A deliberate later move of the branch's endpoint releases the connection.
+  endpoint.y += 10;
+  const detached = { ...endpoint };
+  saved.nodes[savedAxis.nodes[1]].y -= 6;
+  reflowSmartRoadMembers(saved, savedAxis);
+  assert.deepEqual(saved.nodes[endpointId], detached);
+});
+
+for (const reason of ['different height', 'edited member'])
+test(`legacy endpoint recovery leaves a ${reason} alone`, () => {
+  const project = createProject();
+  const axis = addFeature(project, 'primary', [0, 100, 200].map(x => ({ x, y: 50 })));
+  connectSmartRoadCrossings(project, axis);
+  const member = project.features.find(feature => feature.extensions?.smartPart?.parent === axis.id);
+  const y = project.nodes[member.nodes[0]].y;
+  const snapped = commitSnap(project, { kind: 'segment', targetId: member.id, x: 150, y },
+    { geometry: 'line', category: 'street', level: 0, structure: 'ground' });
+  if (reason === 'edited member') {
+    project.nodes[snapped.smartMemberAttachment.node].y += 3;
+    snapped.y += 3;
+  }
+  const branch = addFeature(project, 'street', [{ x: 150, y: y + 40 }, snapped], {
+    level: reason === 'different height' ? 1 : 0,
+    extensions: { smartRoad: { enabled: false } },
+  });
+  project.nodes[axis.nodes[1]].y -= 12;
+  reflowSmartRoadMembers(project, axis);
+  const endpoint = project.nodes[branch.nodes.at(-1)];
+  assert.equal(endpoint.y, snapped.y);
+  assert.equal(project.nodes[snapped.smartMemberAttachment.node].generatedBy, undefined);
+});
 
 for (const atStart of [false,true]) for (const shallow of [false,true]) for (const reversed of [false,true])
 test(`continuing away from an attached endpoint releases only its automatic terminal alignment: start=${atStart}, shallow=${shallow}, reversed=${reversed}`,()=>{

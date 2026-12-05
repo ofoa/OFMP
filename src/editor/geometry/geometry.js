@@ -157,10 +157,8 @@ export function insertAt(p, f, q, { forceNew = false } = {}) {
   return id;
 }
 export function commitSnap(p, q, source) {
-  // Derived smart-road carriageways are deliberately not saved as ordinary
-  // features.  Preserve their lightweight attachment descriptor while the
-  // caller creates the real node, otherwise an endpoint visually snaps to a
-  // lane once and detaches as soon as the source road is moved or reloaded.
+  // Carry the snap target through to the drawing transaction. The branch
+  // always keeps its own endpoint ID when it meets a physical carriageway.
   const physicalPoint = () => ({
     x: q.x,
     y: q.y,
@@ -170,7 +168,10 @@ export function commitSnap(p, q, source) {
   const target = p.features.find((f) => f.id === q.targetId);
   if (!target || !compatibleSnap(source, target) || !canShare(source, target)) return physicalPoint();
   const id = q.kind === 'node' && p.nodes[q.nodeId] ? q.nodeId : insertAt(p, target, q);
-  return source?.geometry === 'line' && !isAdministrativeBoundary(source) ? physicalPoint() : { ...p.nodes[id], id };
+  if (source?.geometry !== 'line' || isAdministrativeBoundary(source)) return { ...p.nodes[id], id };
+  return target.extensions?.smartPart?.materialized && isRoad(source.category)
+    ? { ...physicalPoint(), smartMemberAttachment: { road: target.id, node: id } }
+    : physicalPoint();
 }
 export function crossings(p, a, b) {
   const hits = [],
