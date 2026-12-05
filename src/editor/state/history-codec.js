@@ -2,6 +2,10 @@ import { allNodes } from "../geometry/rings.js";
 import { styleContext, restoreStyleContext } from "../model/style-context.js";
 import { HistoryAssetStore, assetDigest } from './history-asset-store.js';
 import { normalizePlanetRoadMetrics } from '../../planet/road-metrics.js';
+import { domainBag, domainValueObject, osmTagObject, stripLegacyOsmPrefix } from '../entities/tag-keys.js';
+import { toLayeredProject } from '../model/layered-schema.js';
+import { isRuntimeProject, runtimeProject } from '../runtime/runtime-project.js';
+import { materializeFeatures } from '../runtime/feature-adapter.js';
 import { applyHistoryNodes, historyNodeBucket, historyNodeChanges, prepareHistoryTransition } from './history-transition.js';
 
 function sourceStamp(feature, ref) {
@@ -99,6 +103,23 @@ export class HistoryCodec {
     this.parsedChains = new Map();
     this.parsedChainBytes = 0;
     this.recentCaptures = [];
+    this.projectScope = null;
+  }
+
+  /**
+   * Asset ids belong to one project's history folder. Reusing an id interned by
+   * another project wrote snapshots that reference assets only present there.
+   * Keeping assets/sent lets the previous workspace's undo states still expand.
+   */
+  beginProject(projectId) {
+    if (!projectId || this.projectScope === projectId) return;
+    this.projectScope = projectId;
+    this.byValue = new Map();
+    this.byDigest = new Map();
+    this.styleBaselines = new WeakMap();
+    this.lastCapture = null;
+    this.recentCaptures.length = 0;
+    this.recentNodeTransition = null;
   }
 
   intern(value) {
@@ -148,10 +169,15 @@ export class HistoryCodec {
           for (const id of ring) nodes[id] = projectNodes[id];
         // Restoration appends immutable node-id chains after the metadata.
         // Canonicalize that order here too; otherwise the first undo creates
-        // another multi-megabyte asset for identical source geometry.
+        // another multi-megabyte asset for identical source geometry. Tags are
+        // stored in the live raw shape so re-adopting the source cannot double a
+        // prefix, and the domain bag keeps editor-only values.
         const { nodes: chain, holes, ...metadata } = f;
+        const bag = domainValueObject(domainBag(f) || {});
         const source = {
           ...metadata,
+          ...(f.tags ? { tags: this.layered ? osmTagObject(f.tags) : f.tags } : {}),
+          ...(Object.keys(bag).length ? { properties: bag } : {}),
           nodes: chain,
           ...(holes ? { holes } : {}),
         };
@@ -168,6 +194,10 @@ export class HistoryCodec {
   }
 
   capture(project, {pointOnly=false,appendOnly=false,styleFeatureIds=null,nodeIds=null,geometryFeatureIds=null,planetReferenceOnly=false}={}) {
+    this.beginProject(project?.id);
+    // Restored states must keep the same runtime shape as the live project;
+    // otherwise the first undo silently downgrades the editor to flat features.
+    this.layered = isRuntimeProject(project);
     const configs={},configPointers={};
     const pack = value => compactStringAssets(JSON.stringify(value), string => this.intern(string));
     const config = (value,threshold=0,key=null) => {
@@ -277,6 +307,7 @@ export class HistoryCodec {
           ? f
           : {
               ...f,
+              ...(f.tags ? { tags: this.layered ? osmTagObject(f.tags) : f.tags } : {}),
               nodes: this.compactChain(f.nodes),
               ...(f.holes
                 ? { holes: f.holes.map((r) => this.compactChain(r)) }
@@ -286,7 +317,8 @@ export class HistoryCodec {
               // writer; this keeps the compact chain budget below the
               // session-history threshold without changing restored data.
               ...(f.style?{style:config(f.style,128)}:{}),
-              ...(f.properties?{properties:config(f.properties,128)}:{}),
+              // Snapshots store the domain bag, never the computed view.
+              ...((bag)=>Object.keys(bag).length?{properties:config(bag,128)}:{})(domainValueObject(domainBag(f))),
               ...(f.extensions?{extensions:config(f.extensions,512)}:{}),
             },
       ),
@@ -316,6 +348,9 @@ export class HistoryCodec {
       },
     };
     const { features, ...header } = compact;
+    // Mark the new, fully raw shape. States captured before this marker keep
+    // the old runtime namespace and are migrated once on restore.
+    if (this.layered) header.__ofmpTagShape = 'raw';
     const serialized = new WeakMap();
     const records = features.map(feature => {
       const raw = fast && previous.serialized.get(feature) || pack(feature);
@@ -357,12 +392,22 @@ export class HistoryCodec {
     return data.replace(
       /\{\s*"(__ofmp_config|__ofmp_asset)"\s*:\s*"([^"\\]+)"\s*\}/g,
       (_, kind, id) => {
-        if (!this.assets.has(id))
-          throw Error(
+        if (!this.assets.has(id)) {
+          const error = Error(
             kind === "__ofmp_config"
               ? "历史记录缺少样式配置"
               : "历史记录缺少素材",
           );
+          console.error('[B3] expand 缺少资产', {
+            kind,
+            id,
+            assets: this.assets.size,
+            recentAssetIds: [...this.assets.keys()].slice(-20),
+            dataLength: data.length,
+            stack: error.stack,
+          });
+          throw error;
+        }
         const value = this.assets.get(id);
         return kind === "__ofmp_config" ? value : JSON.stringify(value);
       },
@@ -410,7 +455,22 @@ export class HistoryCodec {
     applyHistoryNodes(project.nodes, patch.nodes);
     if (patch.atlasNodes) applyHistoryNodes(patch.extensions.planetAtlas.nodes, patch.atlasNodes);
     project.features = patch.features;
-    if (patch.extKeys.size || patch.styleContextChanged) project.extensions = patch.extensions;
+    if (isRuntimeProject(project)) {
+      // 分层运行时的 extensions.display/stylePolicies/styleTheme 是 render.layers
+      // 的别名；整体替换 extensions 会丢掉这些绑定，必须按 key 写回。
+      const extensions = project.extensions;
+      for (const key of patch.extKeys) {
+        if (Object.hasOwn(patch.extensions, key)) extensions[key] = patch.extensions[key];
+        else delete extensions[key];
+      }
+      if (patch.styleContextChanged)
+        extensions.display = { ...(patch.extensions.display ?? extensions.display) };
+      // replaceFeatures 会把扁平记录包成新的 live handle；历史补丁和瓦片缓存
+      // 按对象身份比较，这里把 after 换成当前 handle。
+      const live = new Map(project.features.map((feature) => [feature.id, feature]));
+      for (const [id, item] of patch.changed)
+        if (item.after) item.after = live.get(id) ?? item.after;
+    } else if (patch.extKeys.size || patch.styleContextChanged) project.extensions = patch.extensions;
     if (patch.context) restoreStyleContext(project, {
       styles: patch.context.baseline, basePaintOverrides: patch.context.basePaintOverrides,
     });
@@ -431,6 +491,9 @@ export class HistoryCodec {
 
   restore(data) {
     const project = JSON.parse(this.expand(data));
+    // Internal capture marker: never expose it on a restored project.
+    const rawTags = project.__ofmpTagShape === 'raw';
+    delete project.__ofmpTagShape;
     if (project.nodes?.__ofmp_node_blocks)
       project.nodes = this.restoreNodes(project.nodes.__ofmp_node_blocks);
     const context = project.extensions?.__ofmpStyleContext;
@@ -451,7 +514,44 @@ export class HistoryCodec {
       this.restoreAtlas(atlas);
       normalizePlanetRoadMetrics(project);
     }
-    return project;
+    if (!this.layered) return project;
+    const layered = toLayeredProject(project);
+    // Pre-C states kept relation and planet-atlas tags in the old runtime
+    // namespace; the projection above may have preserved them once the wrappers
+    // became identity. New states carry the raw marker and skip this.
+    if (!rawTags) {
+      for (const relation of Object.values(layered.entities?.osm?.relations || {}))
+        stripLegacyOsmPrefix(relation.tags);
+      for (const feature of Object.values(layered.extensions?.planetAtlas?.features || {}))
+        stripLegacyOsmPrefix(feature.tags);
+    }
+    const runtime = runtimeProject(layered);
+    if ((project.features || []).some((feature) => feature?.extensions?.svgSource))
+      this.primeSvgCache(runtime, project.features);
+    return runtime;
+  }
+
+  /**
+   * The flat restore snapshots the immutable SVG asset cache against its own
+   * feature objects. Re-register the same entries for the runtime handles so
+   * the first capture after an undo does not re-serialize huge coordinates.
+   */
+  primeSvgCache(runtime, restoredFeatures) {
+    const byId = new Map((restoredFeatures || []).map((feature) => [feature?.id, feature]));
+    const references = new Map((runtime.references || []).map((reference) => [reference.id, reference]));
+    for (const feature of materializeFeatures(runtime)) {
+      const source = byId.get(feature.id);
+      const cached = source && this.svgCache.get(source);
+      if (!cached) continue;
+      this.svgCache.set(feature, {
+        ...cached,
+        // Recompute against the handle's own metadata: JSON key order differs
+        // from the restored flat record.
+        stamp: sourceStamp(feature, references.get(feature.extensions?.svgSource?.refId)),
+        nodes: feature.nodes,
+        holes: feature.holes,
+      });
+    }
   }
 
   compactNodes(nodes, owner,changedIds=null) {
@@ -638,6 +738,13 @@ export class HistoryCodec {
   }
 
   import(assets) {
+    const incoming = Object.keys(assets || {});
+    if (incoming.length)
+      console.info('[B3] HistoryCodec.import', {
+        count: incoming.length,
+        assets: this.assets.size,
+        ids: incoming.slice(-20),
+      });
     for (const [id, value] of Object.entries(assets || {})) {
       this.assets.set(id, value);
       this.byValue.set(value, id);
@@ -722,6 +829,11 @@ export class HistoryCodec {
   }
 
   reset() {
+    console.info('[B3] HistoryCodec.reset', {
+      assets: this.assets.size,
+      recentAssetIds: [...this.assets.keys()].slice(-20),
+      stack: new Error('B3 HistoryCodec.reset').stack,
+    });
     this.compactGeneration++;
     this.compactWorker?.terminate();this.compactWorker=null;
     this.compactPendingFinish?.();this.compactPendingFinish=null;
@@ -746,6 +858,7 @@ export class HistoryCodec {
     this.chains = new WeakMap();
     this.parsedChains.clear();
     this.parsedChainBytes = 0;
+    this.projectScope = null;
   }
 
   stats() {

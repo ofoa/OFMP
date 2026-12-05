@@ -1,10 +1,39 @@
 import './webview-compat.js';
+import { read, write } from './editor/entities/tag-keys.js';
+import { freeTag } from './editor/model/field-schema.js';
+
+const ONEWAY = { kind: 'tag', key: 'oneway', defaultValue: 'no' };
+const REF = { kind: 'tag', key: 'ref', defaultValue: '' };
 import { isCustomObjectCategory } from './editor/model/project-catalog.js';
 import { mobileSheet, mobilePropertyGroups } from './editor/ui/android-property-sheet.js';
 import { canvasColor } from './editor/model/style-theme.js';
 import {installFillTool} from './editor/ui/fill-tool.js';
 import {waterDragDependencies} from './editor/geometry/water-surfaces.js';
 import {administrativeProperties,installAdministrativeTool} from './editor/ui/administrative-tool.js';
+import { installRelationPanel } from './editor/ui/relation-panel.js';
+import { featureKind, relationTypeLabel, relationTypeColor } from './editor/model/entity-kind.js';
+import { nativeAssemblyKind } from './editor/entities/native.js';
+import { hitMultipolygonMemberWay, hitRelation, relationBounds, relationCandidatesAt, relationLayerMarkup, relationLocked, relationMarkup } from './editor/render/relation.js';
+import { selectionHighlightMarkup, registerSelectionHighlight } from './editor/render/selection-highlight.js';
+import { relationAreaCategory, relationTypeOf } from './editor/model/relation-catalog.js';
+import {
+  administrativeBoundaryIds,
+  administrativeBoundaryIdsForPlace,
+  administrativePlaceMembers,
+  administrativeRelationsForPlace,
+  isAdministrativeRelation,
+} from './editor/model/administrative-semantics.js';
+import { assemblyLayerMarkup } from './editor/render/assembly.js';
+import { addMembers, deleteRelation } from './editor/relation/commands.js';
+import { featureAsMember, isLegacyAdminRelation, memberId, relationMembers } from './editor/model/relation-model.js';
+import { buildRelationIndex } from './editor/relation/index.js';
+import {
+  createMultipolygon,
+  updateMultipolygon,
+  multipolygonRelationsForWays,
+  convertFeatureToMultipolygon,
+  appendRingWay,
+} from './editor/relation/multipolygon.js';
 import {isAdministrativePlace,isAdministrativeBoundary,adminLevel,boundaryCategory,
   setAdminRelation,maintainAdministrativeBoundaries,primeAdministrativeTopology,remapAdministrativeSelection} from './editor/model/administrative-boundaries.js';
 import { issueMarker } from './editor/render/issue-marker.js';
@@ -38,7 +67,7 @@ import { rememberProfile, roadProfile } from './smart-roads/model/profile.js';
 import { installSmartRoadEditor } from './smart-roads/ui/editor.js';
 import { clearPartOverride, partOverride, setPartOverride } from './smart-roads/model/part-overrides.js';
 import { detachRoadPart, markDetachedPartOverride } from './smart-roads/model/detach-part.js';
-import { smartMemberPart, smartMemberParts, releaseSmartRoadForDeletedMember, isOwnSmartSnapPath } from './smart-roads/model/smart-member.js';
+import { smartMemberPart, smartMemberParts, releaseSmartRoadForDeletedMember, isOwnSmartSnapPath, isPersistentSmartMember } from './smart-roads/model/smart-member.js';
 import {
   reflowSmartRoadMembers,
   reverseSmartMember,
@@ -78,7 +107,7 @@ import { nearestPath } from './editor/geometry/nearest-path.js';
 import { openSettings } from './editor/ui/settings-session.js';
 import { renderLineStyle, renderDefaults, renderAttributes } from './editor/ui/property-panels.js';
 import { layerStyleDialog } from './editor/ui/layer-style-editor.js';
-import { applyObjectStyleEdit, recolorLayer } from './editor/model/layer-style-edit.js';
+import { applyLayerStyleEdit, applyObjectStyleEdit, recolorLayer } from './editor/model/layer-style-edit.js';
 import { objectPropertyAllowed, resolvedTextStyle, ownsObjectStyle, withStyleResolutionCache } from './editor/model/style-resolver.js';
 import {rememberColor as rememberProjectColor} from './editor/model/color-memory.js';
 import {enhancePaintColorInput} from './editor/ui/color-control.js';
@@ -121,8 +150,8 @@ import {
   waterSurfaceInRegion,
   waterSurfaceLayout,
 } from './editor/geometry/water-surfaces.js';
-import { selectionMarkup, sourceSelectionMarkup, geometryPreviewMarkup } from './editor/render/geometry-preview.js';
-import { holePreview, applyAreaResult } from './editor/geometry/area-operations.js';
+import { selectionMarkup, sourceSelectionMarkup, memberWaySelectionMarkup, geometryPreviewMarkup } from './editor/render/geometry-preview.js';
+import { holePreview } from './editor/geometry/area-operations.js';
 import { operationHint, shortcutLabel } from './editor/ui/operation-hints.js';
 import { INTERFACE_COMPONENTS, applyInterfaceSettings } from './editor/state/interface-components.js';
 import { exportFileBase, projectFileName, exportDimensions, createRasterPDF, createTIFF, dataURLBytes, bytesDataURL } from './editor/render/map-export.js';
@@ -151,13 +180,19 @@ import { nearestOrthogonalGuide as findOrthogonalGuide, selectOrthogonalReferenc
 import { createSideRoads } from './editor/geometry/side-roads.js';
 import {
   layerMarkup,
+  layerTabsMarkup,
+  layerFilterMarkup,
+  layerTabGroups,
   sideRoadDialog,
   showForm,
   scaleMarkup,
 } from './editor/ui/editor-ui.js';
+import { LAYER_DOMAIN_ORDER } from './editor/model/layer-domain.js';
 import { COMMON_TYPES, LABEL_DEFAULT_PLACE, LABEL_TYPES, labelMetrics } from './editor/model/catalog.js';
 import { AutosaveController } from './editor/state/autosave.js';
 import { isRoad, isRail, defaultLevel, osmHighway } from './editor/model/catalog.js';
+import { importOsmXml, isOsmXml } from './osm/import.js';
+import { exportOsmXml } from './osm/format/xml-writer.js';
 import { detachNode, remapNodes, spanNodes } from './editor/geometry/bridges.js';
 import { projectSettings, shortcutSettings, fitCanvasToContent } from './editor/ui/project-settings.js';
 import {
@@ -174,7 +209,9 @@ import {
   removeFeatures,
   roadConnectionIndex,
   connectRoads,
+  pointFeatureAtNode,
 } from './editor/model/model.js';
+import { serializeProject, stripLegacySnapshotTags } from './editor/model/layered-schema.js';
 import { drawing, exportSVG, esc, featureStyle, lineWidth, usesScreenWidth } from './editor/render/render.js';
 import { prepareCameraScene, updateRetainedScene, updateSVGContents, hasRenderedLabel, renderedLabels } from './editor/render/retained-scene.js';
 import { CameraRenderer } from './editor/render/camera-client.js';
@@ -306,6 +343,7 @@ if (mobile) installAndroidInput(map, {
 const NODE_HIT_RADIUS_PX = mobile ? 10 : 6;
 let project = createProject(),
   selected = [],
+  selectedRelations = [],
   active = mobile ? localStorage.getItem('ofmp.android.activeLayer') || 'primary' : 'street',
   activeLabelPlace = LABEL_DEFAULT_PLACE,
   tool = 'select',
@@ -396,6 +434,7 @@ let circleTool = null;
 let roadJunctionUI = null;
 let engineeringUI = null;
 let railwayUI = null;
+let relationUI = null;
 let smartRoadUI = null;
 let administrativeUI = null, administrativeDrawingPlace = null;
 let fillUI = null;
@@ -424,8 +463,15 @@ let contentRevision = 0,
   terminalGeometryRevision = 0,
   cameraRevision = 0,
   layerQuery = '',
+  layerDomainFilter = new Set(),
+  layerGroupFilter = null,
   lastSceneKey = '';
 let layerSearchOverlay = null;
+let layerFilterBar = null, layerTabsBar = null;
+function effectiveLayerDomains() {
+  return layerDomainFilter.size === 0 || layerDomainFilter.size === LAYER_DOMAIN_ORDER.length
+    ? null : new Set(layerDomainFilter);
+}
 let shortcutSpaceScopeKey;
 
 function syncShortcutSpaceScope() {
@@ -565,6 +611,92 @@ function roadCrossingContext(feature) {
   };
 }
 const selectedFeatures = () => selected.map(featureById).filter(Boolean);
+// Relation selection is a parallel set: features keep owning drag/edit gestures
+// while a relation is highlighted or inspected on its own.
+function selectRelationIds(ids, { additive = false } = {}) {
+  const list = [...new Set(ids || [])].filter((id) =>
+    (project.relations || []).some((relation) => relation.id === id));
+  if (additive) {
+    const next = new Set(selectedRelations);
+    for (const id of list) next.has(id) ? next.delete(id) : next.add(id);
+    selectedRelations = [...next];
+  } else {
+    selectedRelations = list;
+    if (selectedRelations.length) selected = [];
+  }
+  if (selectedRelations.length || additive) {
+    referenceSelection = null;
+    selectedSpan = null;
+    markNodes(null, []);
+  }
+  setTool('select', true, { preserveSelection: true, deferRender: true });
+  render();
+  panels();
+  relationUI?.refresh?.();
+}
+function selectFeatureIds(ids, { additive = false } = {}) {
+  const list = [...new Set(ids || [])].filter(featureById);
+  if (additive) {
+    const next = new Set(selected);
+    for (const id of list) next.has(id) ? next.delete(id) : next.add(id);
+    selected = [...next];
+  } else {
+    selected = list;
+    selectedRelations = [];
+  }
+  referenceSelection = null;
+  selectedSpan = null;
+  markNodes(null, []);
+  setTool('select', true, { preserveSelection: true, deferRender: true });
+  render();
+  panels();
+}
+const selectionGeometryKinds = () => {
+  const kinds = new Set(selectedFeatures().map((feature) => feature.geometry).filter(Boolean));
+  if (selectedRelations.length) kinds.add('polygon');
+  return kinds;
+};
+const mixedGeometrySelection = () => selectionGeometryKinds().size > 1;
+function selectedMoveIds() {
+  const ids = new Set(selected);
+  for (const id of selectedRelations) {
+    const relation = (project.relations || []).find((item) => item.id === id);
+    if (!relation || relationTypeOf(relation) !== 'multipolygon' || relationLocked(project, relation)) continue;
+    for (const member of relationMembers(project, relation))
+      if (member.type === 'way') {
+        const feature = featureById(memberId(member));
+        if (feature && editable(feature)) ids.add(feature.id);
+      }
+  }
+  return [...ids];
+}
+function zoomToRelations(ids) {
+  const boxes = (ids || [])
+    .map((id) => (project.relations || []).find((relation) => relation.id === id))
+    .filter(Boolean)
+    .map((relation) => relationBounds(project, relation, { revision: contentRevision }))
+    .filter(Boolean);
+  if (!boxes.length) return;
+  const box = boxes.reduce((a, b) => ({
+    x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+    x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2),
+  }));
+  const pad = Math.max(box.x2 - box.x, box.y2 - box.y, 1) * 0.15;
+  const ratio = map.clientWidth / Math.max(1, map.clientHeight);
+  let w = box.x2 - box.x + pad * 2;
+  let h = box.y2 - box.y + pad * 2;
+  if (w / h < ratio) w = h * ratio;
+  else h = w / ratio;
+  view = {
+    x: (box.x + box.x2) / 2 - w / 2,
+    y: (box.y + box.y2) / 2 - h / 2,
+    w,
+    h,
+  };
+  zoomLevels.reset(scale());
+  invalidateScene();
+  render();
+}
 let patchRoadPaintOnNextRender = false;
 let appendPointOnNextRender = false;
 function invalidateScene({pointOnly = false,appendOnly = false,unchangedRoads=false,affine=null,styleFeatureIds=null,geometryFeatureIds=null,nodeIds=null,
@@ -582,8 +714,15 @@ function invalidateScene({pointOnly = false,appendOnly = false,unchangedRoads=fa
   revision++;
   if (!pointOnly) geometryRevision++;
   if (!pointOnly && !unchangedRoads && (!styleFeatureIds || platformsChanged)) terminalGeometryRevision++;
-  if (historyChanges) tileCache.patchSourceHistory(project, revision, historyChanges, draggedNodes);
-  else if (removedPoint) tileCache.removeSourcePointTail(project, revision, removedPoint.feature, removedPoint.nodeId);
+  if (historyChanges) {
+    // 分层运行时会把历史补丁里的扁平记录重新包装成 live handle；若身份对齐
+    // 失败，patchSourceHistory 会返回 false，此时退回脏标记或整表重建，避免
+    // 画面停留在旧瓦片。
+    if (!tileCache.patchSourceHistory(project, revision, historyChanges, draggedNodes)) {
+      const ids = [...historyChanges.keys()];
+      if (!tileCache.markSourceDirty(project, revision, ids, draggedNodes)) tileCache.invalidate();
+    }
+  } else if (removedPoint) tileCache.removeSourcePointTail(project, revision, removedPoint.feature, removedPoint.nodeId);
   else if (pointOnly) tileCache.appendSourcePoints(project, revision);
   else if (appendOnly) tileCache.appendSourceFeatures(project, revision);
   else if (styleFeatureIds && !platformsChanged) tileCache.markSourceDirty(project, revision, styleFeatureIds);
@@ -715,9 +854,20 @@ async function readHistoryData(state) {
   const owner = project;
   const prior = pendingHistoryReads.get(key);
   if (prior?.owner === owner) return prior.work;
+  console.info('[B3] readHistoryData start', {
+    key,
+    owner: owner.id,
+    project: project.id,
+    knownAssets: historyCodec.assetIds().length,
+  });
   const work = window.desktop.readHistoryState(owner.id, state, historyCodec.assetIds()).then(loaded => {
     if (project !== owner) return null;
     if (loaded.assets) historyCodec.import(loaded.assets);
+    console.info('[B3] readHistoryData loaded', {
+      key,
+      owner: owner.id,
+      assets: Object.keys(loaded.assets || {}).length,
+    });
     retainHistory(state, loaded.data);
     return loaded.data;
   });
@@ -1027,7 +1177,7 @@ function positionLabelEditor() {
   else toggle.style.pointerEvents = 'auto';
   toggle.dataset.nameGeneratorTarget = editing ? 'mapLabelEditor' : 'featureName';
   if (!editing) return;
-  const labelStyle = feature.label || labelType(feature.properties?.place);
+  const labelStyle = feature.label || labelType(read(feature, { kind: 'properties', key: 'place' }));
   input.style.fontSize = (labelStyle.sizePx || 14) + 'px';
   input.style.fontWeight = labelStyle.weight || 500;
   // The final SVG label supplies the visible glyphs while editing. Keep only
@@ -1221,13 +1371,17 @@ const paintedCameraCoversView = () => sceneCoverage(retainedSceneWindow, view) >
 function editorPaintOptions() {
   const mode = railwayUI?.isActive() ? railwayUI.mode() : null;
   const railwayEditing = ['double', 'turnout', 'platform'].includes(mode);
-  return { railwayEditing, railwayLockMode: railwayEditing ? mode : null };
+  return {
+    railwayEditing,
+    railwayLockMode: railwayEditing ? mode : null,
+    administrativeBoundaryNames: administrativeUI?.isSetting?.() === true,
+  };
 }
 function sceneKeyFor(box, frame) {
   const labelDraftKey = labelEditor ? `${labelEditor.id}:${$('mapLabelEditor')?.value || ''}` : '';
   return [revision, box.x, box.y, box.w, box.h, frame.w, frame.h,
     showLabels, $('grid').checked, visibleContinuationReplacement()?.id || '', continuing?.atStart ? 1 : 0,
-    labelDraftKey, editorPaintOptions().railwayLockMode,
+    labelDraftKey, editorPaintOptions().railwayLockMode, editorPaintOptions().administrativeBoundaryNames ? 1 : 0,
     drag?.moved && drag.type !== 'pan' ? drag.renderToken : 0].join(':');
 }
 function measureCameraStage(name, start, end = performance.now()) {
@@ -1866,12 +2020,97 @@ function updateEditorOverlay(markup) {
   overlay.cachedMarkup = markup;
 }
 function editorSelectionMarkup(renderScale, zoom) {
-  return selectedFeatures().filter(f => visible(f) &&
-    !(railwayUI?.isActive() && railwayUI.mode() === 'platform' && f.extensions?.railwayPlatform)).map(f =>
+  const features = selectedFeatures().filter(f => visible(f) &&
+    !(railwayUI?.isActive() && railwayUI.mode() === 'platform' && f.extensions?.railwayPlatform));
+  // Multipolygon members are open chains that share nodes. Highlighting each
+  // chain separately leaves a notch and a dash-phase gap at every joint, so a
+  // complete ring looked broken. Stitch selected members before outlining.
+  const memberWays = features.filter(f => f.category === 'relation_part' && !f.extensions?.svgSource);
+  return features.filter(f => !memberWays.includes(f)).map(f =>
     f.extensions?.svgSource ? sourceSelectionMarkup(project, f, renderScale) :
       selectionMarkup(project, labelEditor?.id === f.id ? { ...f, name: $('mapLabelEditor').value } : f,
-        nodeSet, renderScale, view, zoom, isLabelFeature(f) ? renderedLabelCenter(f) : null)).join('');
+        nodeSet, renderScale, view, zoom, isLabelFeature(f) ? renderedLabelCenter(f) : null)).join('') +
+    (memberWays.length ? memberWaySelectionMarkup(project, memberWays, nodeSet, renderScale, view) : '');
 }
+
+function administrativeSelectionMarkup(ctx) {
+  const boundaryIds = new Set(), placeMembers = new Map();
+  const selectedIds = new Set(ctx.selectedFeatures.map((feature) => feature.id));
+  const byId = new Map((project.features || []).map((feature) => [feature.id, feature]));
+  for (const feature of ctx.selectedFeatures) {
+    if (!isAdministrativePlace(feature, project)) continue;
+    for (const id of administrativeBoundaryIdsForPlace(project, feature.id)) boundaryIds.add(id);
+  }
+  for (const id of ctx.selectedRelations) {
+    const relation = (project.relations || []).find((item) => item.id === id);
+    if (!isAdministrativeRelation(relation)) continue;
+    for (const member of administrativePlaceMembers(project, relation))
+      if (!member.feature || !selectedIds.has(member.feature.id)) placeMembers.set(member.nodeId, member);
+    for (const boundaryId of administrativeBoundaryIds(relation)) boundaryIds.add(boundaryId);
+  }
+  const scale = ctx.renderScale;
+  let markup = '';
+  for (const id of boundaryIds) {
+    if (selectedIds.has(id)) continue;
+    const feature = byId.get(id);
+    const points = (feature?.nodes || []).map((nodeId) => project.nodes[nodeId]).filter(Boolean);
+    if (points.length < 2) continue;
+    const path = points.map((point, index) => `${index ? 'L' : 'M'}${point.x},${point.y}`).join(' ') +
+      (feature.geometry === 'polygon' ? 'Z' : '');
+    markup += `<path d="${path}" fill="none" stroke="#8a5a8f" stroke-opacity=".22" stroke-width="${10 / scale}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    markup += `<path d="${path}" fill="none" stroke="#8a5a8f" stroke-width="${3 / scale}" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }
+  for (const { nodeId, feature: place } of placeMembers.values()) {
+    const node = project.nodes[nodeId];
+    if (!node) continue;
+    if (isLabelFeature(place)) {
+      const center = renderedLabelCenter(place) || node;
+      const { boxWidth, boxHeight } = labelMetrics(place, scale, resolvedTextStyle(project, place, ctx.labelSelectionZoom));
+      markup += `<rect data-administrative-place-node="${esc(nodeId)}" x="${center.x - boxWidth / 2 - 4 / scale}" y="${center.y - boxHeight / 2 - 4 / scale}" width="${boxWidth + 8 / scale}" height="${boxHeight + 8 / scale}" rx="${4 / scale}" fill="#8a5a8f" fill-opacity=".12" stroke="#8a5a8f" stroke-width="${2 / scale}"/>`;
+    } else {
+      markup += `<circle data-administrative-place-node="${esc(nodeId)}" cx="${node.x}" cy="${node.y}" r="${12 / scale}" fill="none" stroke="#8a5a8f" stroke-width="${2.5 / scale}"/>`;
+    }
+  }
+  return markup ? `<g data-selection-highlight="administrative" pointer-events="none">${markup}</g>` : '';
+}
+
+registerSelectionHighlight({
+  id: 'administrative-selection',
+  order: 10,
+  when: (ctx) => !ctx.adminToolActive &&
+    (ctx.selectedFeatures.length > 0 || ctx.selectedRelations.length > 0),
+  markup: administrativeSelectionMarkup,
+});
+
+registerSelectionHighlight({
+  id: 'feature-selection',
+  order: 20,
+  when: (ctx) => ctx.selectedFeatures.length > 0 && !ctx.selectionToolsActive,
+  markup: (ctx) => {
+    const markup = editorSelectionMarkup(ctx.renderScale, ctx.labelSelectionZoom);
+    return markup ? `<g data-selection-highlight="feature"><g data-edit-selection>${markup}</g></g>` : '';
+  },
+});
+
+registerSelectionHighlight({
+  id: 'relation-selection',
+  order: 30,
+  when: (ctx) => ctx.selectedRelations.length > 0,
+  markup: (ctx) => {
+    const selected = new Set(ctx.selectedRelations);
+    const markup = (project.relations || [])
+      .filter((relation) => selected.has(relation.id))
+      .map((relation) => relationMarkup(project, relation, {
+        scale: ctx.renderScale,
+        selected: true,
+        revision: contentRevision,
+        zoom: osmZoom(zoomLevels.layoutScale),
+      }))
+      .join('');
+    return markup ? `<g data-selection-highlight="relation" pointer-events="none">${markup}</g>` : '';
+  },
+});
+
 function renderFrame() {
   setProjectCatalog(project);
   if(referenceSelection && !isPlanet(project) && referenceSelectionLayers!==project.extensions.layers){
@@ -1898,8 +2137,16 @@ function renderFrame() {
     ? project.extensions.planet.graticule !== false
     : !!project.extensions.gridVisible;
   const selectionBadge = $('selectionBadge');
+  if (selectedRelations.length)
+    selectedRelations = selectedRelations.filter((id) =>
+      (project.relations || []).some((relation) => relation.id === id));
   if (selectionBadge) selectionBadge.textContent =
-    referenceSelection ? '图片' : nodeSet.size && selected.includes(nodeOwner)
+    referenceSelection ? '图片'
+      : selected.length && selectedRelations.length
+        ? selected.length + ' 个对象 + ' + selectedRelations.length + ' 个关系'
+      : selectedRelations.length
+      ? selectedRelations.length + ' 个关系'
+      : nodeSet.size && selected.includes(nodeOwner)
       ? nodeSet.size + ' 个节点'
       : selected.length
         ? selected.length + ' 个对象'
@@ -2076,9 +2323,35 @@ function renderEditorOverlays(renderScale) {
       );
     }
   }
+  // Relation faces and assembly axes are cartographic overlays: they must stay
+  // above the ordinary geometry but below selection highlights and node
+  // handles. Pushing them after the selection pass covered half of the
+  // selection stroke and node dots with the face fill.
+  if (!isPlanet(project) || planetUI?.isEditing?.())
+    lines.push(relationLayerMarkup(project, {
+      scale: renderScale,
+      selectedIds: [],
+      skipIds: selectedRelations,
+      revision: contentRevision,
+      zoom: osmZoom(zoomLevels.layoutScale),
+    }));
+  lines.push(assemblyLayerMarkup(project, {
+    scale: renderScale,
+    selectedIds: selected,
+    zoom: zoomLevels.layoutScale,
+  }));
   const labelSelectionZoom=osmZoom(styleLayoutScale(project,renderScale,zoomLevels.layoutScale,revision));
-  if (selected.length && !selectionTools?.isActive())
-    lines.push(`<g data-edit-selection>${editorSelectionMarkup(renderScale, labelSelectionZoom)}</g>`);
+  const highlightFeatures=selectedFeatures();
+  if (highlightFeatures.length || selectedRelations.length)
+    lines.push(selectionHighlightMarkup({
+      project,
+      selectedFeatures: highlightFeatures,
+      selectedRelations: [...selectedRelations],
+      selectionToolsActive: !!selectionTools?.isActive(),
+      adminToolActive: tool === 'administrative',
+      renderScale,
+      labelSelectionZoom,
+    }));
   const lockMode = railwayUI?.isActive() && railwayUI.mode();
   if (lockMode === 'platform') {
     for (const f of selectedFeatures()) {
@@ -2383,7 +2656,7 @@ function referencePropertyTabs(container, reference, preferTransform = false) {
   } else name.textContent = reference.name || '图片';
   label.append(name);
   container.prepend(label);
-  groupedPropertyTabs(container, preferTransform ? 'transform' : 'properties', `reference:${reference.id}`, {
+  groupedPropertyTabs(container, preferTransform ? 'transform' : 'object', `reference:${reference.id}`, {
     hasSelection: true, showTransform: true, showLayer: false, force: preferTransform,
   });
 }
@@ -2475,6 +2748,242 @@ function mobileLayerAction(event) {
   panels();
   return true;
 }
+// A selected object can belong to a smart road (materialized part) and/or one
+// or more relations.  List every parent so it can be inspected by clicking it.
+/**
+ * Platform tracks and turnout rails point at their assembly through the
+ * extension parameters, not through `smartPart`. Build one index per panel so a
+ * selected member can always show its owning assembly.
+ */
+function assemblyMemberParentIndex() {
+  const parents = new Map();
+  const push = (memberId, parentId) => {
+    if (!memberId || !parentId) return;
+    if (!parents.has(memberId)) parents.set(memberId, new Set());
+    parents.get(memberId).add(parentId);
+  };
+  for (const candidate of project.features) {
+    const kind = nativeAssemblyKind(candidate);
+    if (kind === 'platform') {
+      const data = candidate.extensions?.railwayPlatform || {};
+      for (const id of data.tracks || []) push(id, candidate.id);
+      for (const id of data.affected || []) push(id, candidate.id);
+    } else if (kind === 'turnout') {
+      for (const contact of candidate.extensions?.railwayTurnout?.contacts || [])
+        push(contact?.rail, candidate.id);
+    }
+  }
+  return parents;
+}
+
+function assemblyParentsFor(feature, index) {
+  const ids = new Set(smartMemberParts(feature).map((part) => part.parent).filter(Boolean));
+  for (const id of index.get(feature.id) || []) ids.add(id);
+  return [...ids].map(featureById).filter(Boolean);
+}
+
+function parentObjectEntries(features) {
+  const relations = project.relations || [];
+  const entries = [];
+  const seen = new Set();
+  const add = (kind, id, label, pill, color) => {
+    const key = `${kind}:${id}`;
+    if (!id || seen.has(key)) return;
+    seen.add(key);
+    entries.push({ kind, id, label, pill, color });
+  };
+  let index = null;
+  let assemblyIndex = null;
+  for (const feature of features) {
+    assemblyIndex ??= assemblyMemberParentIndex();
+    for (const parent of assemblyParentsFor(feature, assemblyIndex)) {
+      const pill = featureKind(parent);
+      add(
+        'feature',
+        parent.id,
+        `${pill.subLabel || '装配体'} · ${parent.name || category(parent.category)?.name || '装配体'}`,
+        pill.label,
+        pill.color,
+      );
+    }
+    if (relations.length) {
+      const member = featureAsMember(feature);
+      if (member) {
+        index ??= buildRelationIndex(project);
+        for (const relationId of index.relationsForMember(member.type, memberId(member))) {
+          const relation = relations.find((item) => item.id === relationId);
+          if (relation)
+            add('relation', relation.id,
+              relation.name || read(relation, freeTag('name')) || relationTypeLabel(relationTypeOf(relation)),
+              relationTypeLabel(relationTypeOf(relation)), relationTypeColor(relationTypeOf(relation)));
+        }
+      }
+    }
+    // Administrative relations link a place through its own id even when the
+    // stored label node was replaced or the relation only lists boundary ways.
+    for (const relation of administrativeRelationsForPlace(project, feature.id)) {
+      const type = relationTypeOf(relation);
+      add('relation', relation.id,
+        relation.name || read(relation, freeTag('name')) || relationTypeLabel(type),
+        relationTypeLabel(type), relationTypeColor(type));
+    }
+  }
+  return entries;
+}
+// Jumping from a parent row should land on the first inspector page rather
+// than restoring the previously remembered page.
+let jumpToFirstInspectorTab = false;
+function takeFirstTabJump() {
+  const value = jumpToFirstInspectorTab;
+  jumpToFirstInspectorTab = false;
+  return value;
+}
+function addToRelationButton(members) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = '添加到关系…';
+  button.onclick = () => {
+    const bounds = button.getBoundingClientRect();
+    const relations = (project.relations || []).filter((relation) => !isLegacyAdminRelation(relation));
+    if (!relations.length)
+      return showMenu(
+        [{ label: '还没有关系，新建关系…', action: () => relationUI?.open() }],
+        bounds.right,
+        bounds.bottom,
+      );
+    showMenu(
+      relations.map((relation) => ({
+        label: relation.name || read(relation, freeTag('name')) || relationTypeLabel(relationTypeOf(relation)),
+        action: () => edit(() => addMembers(project, relation.id, members), '添加关系成员'),
+      })),
+      bounds.right,
+      bounds.bottom,
+    );
+  };
+  return button;
+}
+function objectRowPill(label, color) {
+  const pill = document.createElement('span');
+  pill.className = 'relation-row-pill';
+  pill.style.setProperty('--relation-color', color || '#6b7280');
+  pill.textContent = label || '';
+  return pill;
+}
+function appendObjectRelations(features) {
+  const entries = parentObjectEntries(features);
+  const members = features.map(featureAsMember).filter(Boolean);
+  if (!entries.length && !members.length) return;
+  const box = document.createElement('details');
+  box.className = 'property-section object-parents';
+  box.open = true;
+  const title = document.createElement('summary');
+  title.textContent = '父对象';
+  box.append(title);
+  if (entries.length) {
+    const list = document.createElement('ul');
+    list.className = 'object-parent-list';
+    for (const entry of entries) {
+      const row = document.createElement('li');
+      const label = document.createElement('span');
+      label.className = 'object-parent-name';
+      label.textContent = entry.label;
+      const jump = document.createElement('button');
+      jump.type = 'button';
+      jump.dataset.parentObject = entry.id;
+      jump.textContent = '>';
+      jump.title = '转到';
+      jump.setAttribute('aria-label', `转到 ${entry.label}`);
+      jump.onclick = () => {
+        jumpToFirstInspectorTab = true;
+        if (entry.kind === 'relation') selectRelationIds([entry.id]);
+        else selectFeatureIds([entry.id]);
+      };
+      row.append(objectRowPill(entry.pill, entry.color), label, jump);
+      list.append(row);
+    }
+    box.append(list);
+  }
+  if (members.length) {
+    const action = document.createElement('div');
+    action.className = 'add-to-relation';
+    action.append(addToRelationButton(members));
+    box.append(action);
+  }
+  $('properties').append(box);
+}
+/**
+ * Members that the user can select independently. Derived carriageways that
+ * are not materialized are deliberately omitted: they have no selection id.
+ */
+function assemblyMemberFeatures(feature) {
+  const kind = nativeAssemblyKind(feature);
+  const ids = [];
+  if (kind === 'roadAssembly') {
+    for (const item of project.features)
+      if (isPersistentSmartMember(item) && smartMemberParts(item).some((part) => part.parent === feature.id))
+        ids.push(item.id);
+  } else if (kind === 'platform') {
+    const data = feature.extensions?.railwayPlatform || {};
+    ids.push(...(data.tracks || []), ...(data.affected || []));
+  } else if (kind === 'turnout') {
+    for (const contact of feature.extensions?.railwayTurnout?.contacts || [])
+      if (contact?.rail) ids.push(contact.rail);
+  } else return [];
+  return [...new Set(ids)].map(featureById).filter(Boolean);
+}
+
+function appendAssemblyMembers(features) {
+  const members = [];
+  const seen = new Set();
+  for (const feature of features)
+    for (const member of assemblyMemberFeatures(feature)) {
+      if (seen.has(member.id)) continue;
+      seen.add(member.id);
+      members.push(member);
+    }
+  if (!members.length) return;
+  const box = document.createElement('details');
+  box.className = 'property-section object-members';
+  box.open = true;
+  const title = document.createElement('summary');
+  title.textContent = `成员（${members.length}）`;
+  box.append(title);
+  const list = document.createElement('ul');
+  list.className = 'object-member-list';
+  for (const member of members) {
+    const pill = featureKind(member);
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    label.className = 'object-member-name';
+    label.textContent = member.name || category(member.category)?.name || '未命名';
+    const jump = document.createElement('button');
+    jump.type = 'button';
+    jump.dataset.memberObject = member.id;
+    jump.textContent = '>';
+    jump.title = '转到';
+    jump.setAttribute('aria-label', `转到 ${label.textContent}`);
+    jump.onclick = () => {
+      jumpToFirstInspectorTab = true;
+      selectFeatureIds([member.id]);
+    };
+    row.append(objectRowPill(pill.label, pill.color), label, jump);
+    list.append(row);
+  }
+  box.append(list);
+  $('properties').append(box);
+}
+// Height and structure are rendering settings and live on the layer page only.
+function appendRenderSettings() {
+  const settings = document.createElement('details');
+  settings.className = 'property-section render-settings';
+  settings.open = true;
+  settings.innerHTML = '<summary>高度与结构</summary>';
+  for (const id of ['featureLevel', 'structure']) {
+    const label = $(id)?.closest('label');
+    if (label) settings.append(label);
+  }
+  if (settings.querySelector('label')) $('properties').append(settings);
+}
 function propertyTabs(container, preferred, identity, navigation = {}) {
   if (!container.querySelector(':scope > .layer-properties'))
     appendLayerProperties(selected.length ? [featureById(selected.at(-1))?.category || active] : [active], container);
@@ -2493,20 +3002,28 @@ function propertyTabs(container, preferred, identity, navigation = {}) {
   const fillNavigation = filling && fillUI.takeNavigation();
   const forcedTab = navigation.force ? preferred : toolsNavigation ? 'tools' : railwayNavigation ? 'railway' :
     fillNavigation ? fillUI.tab() : transformOpen ? 'transform' : null;
+  // The first page carries the layer's semantic group name, and a small pill
+  // states the geometry (or that this is an OFMP smart-road relationship).
+  const focusFeature = selected.length ? featureById(selected.at(-1)) : null;
+  const focusGroup = focusFeature ? category(focusFeature.category)?.group : null;
+  const objectBadge = focusFeature ? featureKind(focusFeature) : undefined;
+  const jumpFirst = takeFirstTabJump();
   groupedPropertyTabs(
     container,
-    forcedTab || (showingTool ? 'tools' : railway ? 'railway' : filling ? fillUI.tab() : preferred),
+    jumpFirst ? preferred : forcedTab || (showingTool ? 'tools' : railway ? 'railway' : filling ? fillUI.tab() : preferred),
     showingTool ? `tools:${project.id}` : railway ? `railway:${project.id}` : filling ? `fill:${project.id}` : identity,
     {hasSelection:!!(selected.length||referenceSelection),showTransform:!mobile && transformOpen,
       railwayTitle: '铁路',
-      force: !!forcedTab,onActivate:(key,manual)=>{
+      attributeTitle: focusGroup ? groupName(focusGroup) : '属性',
+      badge: navigation.badge || objectBadge,
+      force: jumpFirst || !!forcedTab,onActivate:(key,manual)=>{
       if(filling && !mobile)fillUI.tabChanged(key);
       if (!mobile && manual && engineeringUI?.isActive()) {
         if (key === 'engineering') engineeringUI.resume();
         else setTool('select',true,{engineering:true,deferRender:true,preserveFill:!!filling,transform:key==='transform'});
         render();
       }
-      if(manual&&['properties','transform'].includes(key)){
+      if(manual&&['road','object','transform'].includes(key)){
         if (key !== 'transform' && transformOpen) {
           transformOpen = false;
           queueMicrotask(() => { panels(); render(); });
@@ -2551,7 +3068,7 @@ function panels() {
   const categories=projectCategories(project);
   parkCanvasControls();
   document.body.classList.toggle('planet-workspace', isPlanet(project));
-  updateLayerBadge($('viewport'), category(active));
+  updateLayerBadge($('viewport'), category(active), { mixed: mixedGeometrySelection() });
   $('projectName').value = displayedProjectName();
   syncMapDimensions();
   const visibleObjectCount = isPlanet(project)
@@ -2565,6 +3082,13 @@ function panels() {
   // to do nothing).  Cropped local edits still use the normal layer renderer.
   if (!(isPlanet(project) && !planetUI?.isEditing?.())) {
     const list = $('layerList');
+    const domains = effectiveLayerDomains();
+    if (layerFilterBar) updateMarkup(layerFilterBar, layerFilterMarkup(domains));
+    if (!mobile && layerTabsBar) {
+      const groups = layerTabGroups(project, { domains, query: layerQuery });
+      if (layerGroupFilter && !groups.includes(layerGroupFilter)) layerGroupFilter = null;
+      updateMarkup(layerTabsBar, layerTabsMarkup(project, { domains, query: layerQuery, focusGroup: layerGroupFilter }));
+    }
     updateMarkup(list, layerMarkup(project, {
       active,
       hidden,
@@ -2573,6 +3097,8 @@ function panels() {
       expanded: expandedGroups,
       query: layerQuery,
       mobile,
+      domains,
+      focusGroup: mobile ? null : layerGroupFilter,
     }));
     if (mobile) list.closest('.layers').classList.toggle('android-layer-target', mobileLayerTarget);
     if (mobile) refreshAndroidLayerColumns(list);
@@ -2611,19 +3137,54 @@ function panels() {
   if (roadJunctionUI?.renderPanel($('properties'))) {
     if (mobile) {
       androidToolOptions?.mount($('properties'));
-      groupedPropertyTabs($('properties'), 'properties', project.id);
+      groupedPropertyTabs($('properties'), 'attributes', project.id);
     }
     return;
   }
   if (smartRoadUI?.renderPanel($('properties'))) {
-    const controls=document.createElement('div');controls.className='smart-editor';controls.dataset.panel=mobile?'side-range':'road';
+    const controls=document.createElement('div');controls.className='smart-editor';controls.dataset.panel=mobile?'side-range':'object';
     controls.append(...$('properties').children);$('properties').append(controls);
-    propertyTabs($('properties'),'road',`side-range:${selected.join(',')}`);
+    propertyTabs($('properties'),'object',`side-range:${selected.join(',')}`);
     return;
+  }
+  if (!selected.length && selectedRelations.length) {
+    const relation = (project.relations || []).find((item) => item.id === selectedRelations[0]);
+    const relationTabs = !mobile && !!relation;
+    if (relationUI?.renderInspector($('properties'), { tabs: relationTabs })) {
+      if (relationTabs) {
+        // Relations match ordinary objects: identity, semantic/tag views and
+        // members all live on the object page; composite faces keep a layer page.
+        const areaId = relationAreaCategory(relation);
+        if (areaId) {
+          const layerPanel = document.createElement('div');
+          layerPanel.className = 'layer-properties';
+          $('properties').append(layerPanel);
+          appendLayerProperties([areaId], layerPanel);
+        }
+        groupedPropertyTabs($('properties'), 'object', `relation:${relation.id}`, {
+          hasSelection: true,
+          force: takeFirstTabJump(),
+          showTransform: false,
+          showLayer: !!areaId,
+          remember: false,
+          resetOnIdentity: true,
+          badge: {
+            label: relationTypeLabel(relationTypeOf(relation)),
+            color: relationTypeColor(relationTypeOf(relation)),
+          },
+        });
+      }
+      return;
+    }
   }
   const selectionBadge = $('selectionBadge');
   if (selectionBadge) selectionBadge.textContent =
-    referenceSelection ? '图片' : nodeSet.size && selected.includes(nodeOwner)
+    referenceSelection ? '图片'
+      : selected.length && selectedRelations.length
+        ? `${selected.length} 个对象 + ${selectedRelations.length} 个关系`
+      : selectedRelations.length
+      ? `${selectedRelations.length} 个关系`
+      : nodeSet.size && selected.includes(nodeOwner)
       ? nodeSet.size + ' 个节点'
       : selected.length
         ? `${selected.length} 个对象`
@@ -2713,8 +3274,14 @@ function panels() {
   const nameFieldMarkup = component ? '' :
     `<label class="name-generator-field">${f.category === 'custom_text' ? '文本内容' : isLabelFeature(f) ? '地名文字' : '名称'}<span class="name-generator-input-wrap"><input id="featureName" value="${esc(commonValue((feature) => feature.name))}" placeholder="${selectedFeatures.length > 1 ? '' : '未命名'}">${nameGeneratorButton}</span></label>`;
   const pointOnly = selectedFeatures.length > 0 && selectedFeatures.every((feature) => feature.geometry === 'point');
-  $('properties').innerHTML =
-    `${nameFieldMarkup}<label>所属图层<select id="featureCategory">${sharedCategory === '' && selectedFeatures.length > 1 ? '<option value="__mixed__" selected></option>' : ''}${orderedGroups(categories).flatMap(group => orderedLayers(project, group))
+  const assemblyFeature = ['roadAssembly', 'platform', 'turnout'].includes(nativeAssemblyKind(f));
+  const layerChoices = orderedGroups(categories).flatMap(group => orderedLayers(project, group));
+  const memberLayer = f.category === 'relation_part' ? category('relation_part') : null;
+  if (memberLayer && !layerChoices.some(c => c.id === memberLayer.id)) layerChoices.push(memberLayer);
+  // Assemblies keep their semantic kind fixed; changing the layer would break
+  // the assembly parameters, so they do not expose 所属图层.
+  const layerFieldMarkup = assemblyFeature ? '' :
+    `<label>所属图层<select id="featureCategory">${sharedCategory === '' && selectedFeatures.length > 1 ? '<option value="__mixed__" selected></option>' : ''}${layerChoices
       .filter((c) => objectType(c) === objectType(category(f.category)) || (c.id === 'svg_path' && f.geometry === 'polygon') || (f.openPath && c.id === f.category))
       .map(
         (c) =>
@@ -2722,7 +3289,9 @@ function panels() {
       )
       .join(
         '',
-      )}</select></label>${isRoad(f.category) && !component
+      )}</select></label>`;
+  $('properties').innerHTML =
+    `${nameFieldMarkup}${layerFieldMarkup}${isRoad(f.category) && !component
       ? (colorAllowed ? `<label>颜色${colorControl(commonValue((feature) => featureStyle(project, feature).color) || s.color)}</label>` : '')
         : f.geometry === 'polygon'
           ? (colorAllowed ? `<label>颜色${colorControl(commonValue((feature) => featureStyle(project, feature).color) || s.color)}</label>` : '')
@@ -2773,12 +3342,14 @@ function panels() {
       );
     };
     $('resetStyle').onclick = () => edit(() => clearPartOverride(component.source, component.part), '恢复道路路径样式');
+    appendObjectRelations([f]);
+    appendRenderSettings(true);
     appendObjectTransformControls({ project, features: selectedFeatures, edit, host: $('properties'), view: androidTransformView(), onMemoryChange: () => { snapshotCache = null; dirty = true; $('saveState').textContent = '未保存 · 自动草稿'; } });
     engineeringUI?.renderPanel($('properties'));
     appendLayerProperties([f.category]);
     propertyTabs(
       $('properties'),
-      engineeringUI?.isActive() ? 'engineering' : isRoad(f.category) ? 'road' : 'properties',
+      engineeringUI?.isActive() ? 'engineering' : 'object',
       `${engineeringUI?.isActive() ? 'engineering:' : ''}part:${component.part.parent}:${component.part.band}`,
     );
     return;
@@ -2809,7 +3380,7 @@ function panels() {
         childrenOf: tileCache.sourceChildrenOf,
         lookup: featureById,
       });
-      if (isRoad(v)) f.properties.highway = osmHighway(v);
+      if (isRoad(v)) write(f, { kind: 'tag', key: 'highway' }, osmHighway(v));
       if (smartMemberPart(f)) markDetachedPartOverride(f, 'category');
       else syncLocalRoadParts(f);
       active = v;
@@ -2864,6 +3435,7 @@ function panels() {
     f.level = f.structure === 'bridge' ? 1 : f.structure === 'tunnel' ? -1 : 0;
     f.spans = [];
   });
+  appendRenderSettings();
   if (ownAppearance) $('resetStyle').onclick = () => {
     layerStyleDialog(project, f.category, (values) => edit(() => {
       applyObjectStyleEdit(f, values, project);
@@ -2888,6 +3460,8 @@ function panels() {
     },
   });
   if (!mobile) advanced?.controls();
+  appendAssemblyMembers(selectedFeatures);
+  appendObjectRelations(selectedFeatures);
   appendSmartRoadControls(f);
   appendObjectTransformControls({ project, features: selectedFeatures, edit, host: $('properties'), view: androidTransformView(), onMemoryChange: () => { snapshotCache = null; dirty = true; $('saveState').textContent = '未保存 · 自动草稿'; } });
   engineeringUI?.renderPanel($('properties'));
@@ -2898,8 +3472,8 @@ function panels() {
   if (engineeringUI?.isActive() && f.extensions?.smartRoad?.enabled)
     appendSmartRoadControls(f);
   appendLayerProperties(selectedFeatures.map(item => item.category));
-  propertyTabs($('properties'), engineeringUI?.isActive()
-    ? 'engineering' : isRoad(f.category) ? 'road' : 'properties',
+  propertyTabs($('properties'), engineeringUI?.isActive() ? 'engineering'
+    : isRoad(f.category) ? 'road' : 'object',
   `${engineeringUI?.isActive() ? 'engineering:' : ''}${selected.join(',')}`);
 }
 function saveCustomLayerDialog(feature){
@@ -2973,8 +3547,14 @@ function appendSmartRoadControls(feature) {
       selected = ids;
     },
   });
-  if (controls)
-    $('properties').insertBefore(controls, [...$('properties').children].find(child=>child.matches('.semantic-properties, .button-row'))||null);
+  if (controls) {
+    // Split road data from OSM fields so the tab renderer can put the switch,
+    // width and cross-section on the road page and the semantic fields on the
+    // object page.
+    const anchor = [...$('properties').children].find((child) =>
+      child.matches('.semantic-properties, .button-row')) || null;
+    for (const child of [...controls.children]) $('properties').insertBefore(child, anchor);
+  }
 }
 function detach(f) {
   for (const id of allNodes(f)) detachNode(project, f, id, nodeOwnerFeatures(id, f));
@@ -3007,7 +3587,26 @@ function deleteNode() {
     markNodes(null, []);
   });
 }
+/**
+ * When deleting selected inner ring lines collapses a single-outer multipolygon,
+ * the relation disappears and its outer becomes an ordinary area. Capture that
+ * outer before removal so the inspector can jump to the new simple face.
+ */
+function collapseTargetsForRemoved(removedIds) {
+  const targets = [];
+  for (const relation of project.relations || []) {
+    if (relationTypeOf(relation) !== 'multipolygon') continue;
+    const members = relationMembers(project, relation);
+    const inner = members.filter((member) => member?.type === 'way' && member.role === 'inner');
+    if (!inner.some((member) => removedIds.has(memberId(member)))) continue;
+    const outers = members.filter((member) => member?.type === 'way' && member.role !== 'inner');
+    if (outers.length === 1) targets.push({ relationId: relation.id, outerId: memberId(outers[0]) });
+  }
+  return targets;
+}
+
 function removeSelectedObjects() {
+  const collapseTargets = collapseTargetsForRemoved(new Set(selected));
   let batch = [];
   const flush = () => {
     if (batch.length) removeFeatures(project, batch);
@@ -3026,10 +3625,87 @@ function removeSelectedObjects() {
   }
   flush();
   selected = [];
+  const collapsed = collapseTargets.find(
+    ({ relationId, outerId }) =>
+      !(project.relations || []).some((relation) => relation.id === relationId) &&
+      featureById(outerId)?.geometry === 'polygon',
+  );
+  if (collapsed) {
+    selected = [collapsed.outerId];
+    active = featureById(collapsed.outerId).category;
+  }
+}
+
+// Drawn areas close implicitly (no duplicated last node), so a polygon without
+// `openPath` is a valid ring even when its first and last node differ. Closed
+// lines and imported areas repeat the first node instead.
+const isClosedWay = (feature) => {
+  if (!feature || !['line', 'polygon'].includes(feature.geometry)) return false;
+  const nodes = feature.nodes;
+  if (!Array.isArray(nodes) || nodes.length < 3) return false;
+  if (feature.geometry === 'polygon' && !feature.openPath) return true;
+  if (feature.geometry === 'line' && feature.extensions?.ring === true) return true;
+  return nodes[0] === nodes.at(-1);
+};
+function selectedWayFeatures() {
+  return selectedFeatures().filter((feature) =>
+    feature && ['line', 'polygon'].includes(feature.geometry) && editable(feature));
+}
+function selectedMultipolygonRelation() {
+  const direct = selectedRelations
+    .map((id) => (project.relations || []).find((relation) => relation.id === id))
+    .find((relation) => relation && relationTypeOf(relation) === 'multipolygon');
+  if (direct) return direct;
+  const ways = selectedWayFeatures();
+  if (!ways.length) return null;
+  const candidates = multipolygonRelationsForWays(project, ways.map((feature) => feature.id));
+  return candidates.length === 1 ? candidates[0] : null;
+}
+function createMultipolygonCommand() {
+  const ways = selectedWayFeatures();
+  if (!ways.length) return notify('请选择至少一条闭合线');
+  if (ways.some((feature) => !isClosedWay(feature)))
+    return notify('存在未闭合的线，无法创建多面关系');
+  const created = { id: null };
+  const ok = edit(() => {
+    created.id = createMultipolygon(project, ways.map((feature) => feature.id)).id;
+  }, '创建多面关系');
+  if (ok && created.id) {
+    selectRelationIds([created.id]);
+    notify('已创建多面关系');
+  }
+}
+function updateMultipolygonCommand() {
+  const relation = selectedMultipolygonRelation();
+  if (!relation) {
+    const ways = selectedWayFeatures();
+    const candidates = ways.length
+      ? multipolygonRelationsForWays(project, ways.map((feature) => feature.id)) : [];
+    return notify(candidates.length > 1
+      ? '选中的线属于多个多面关系，请先选中其中一条关系'
+      : '请选择多面关系或它的成员线');
+  }
+  const extra = selectedWayFeatures().map((feature) => feature.id);
+  const ok = edit(() => {
+    updateMultipolygon(project, relation.id, extra);
+  }, '更新多面关系');
+  if (ok) {
+    selectRelationIds([relation.id]);
+    notify('已更新多面关系');
+  }
+}
+function multipolygonContextItems() {
+  const ways = selectedWayFeatures();
+  const relation = selectedMultipolygonRelation();
+  const items = [];
+  if (ways.length && ways.every(isClosedWay))
+    items.push({ label: '创建多面关系…', action: createMultipolygonCommand });
+  if (relation) items.push({ label: '更新多面关系…', action: updateMultipolygonCommand });
+  return items.length ? [...items, { separator: true }] : [];
 }
 
 function deleteSelected() {
-  if (!selected.length) return;
+  if (!selected.length && !selectedRelations.length) return;
   if(rememberCustomAppearance(project, featureById(selected.at(-1))))snapshotCache=null;
   if (currentStructureSpan()) {
     const { featureId, spanId } = selectedSpan;
@@ -3039,10 +3715,19 @@ function deleteSelected() {
       selectedSpan = null;
     }, '删除桥隧区段');
   }
+  const deletingRelations = selectedRelations.length;
   edit(() => {
+    // Relations own their member lifecycle; delete them first, then remove only
+    // the explicitly selected features that still exist.
+    if (selectedRelations.length) {
+      for (const id of selectedRelations) deleteRelation(project, id);
+      selectedRelations = [];
+      const live = new Set((project.features || []).map((feature) => feature.id));
+      selected = selected.filter((id) => live.has(id));
+    }
     removeSelectedObjects();
     nodeSelection = null;
-  });
+  }, deletingRelations ? (selected.length ? '删除对象和关系' : '删除关系') : undefined);
 }
 function mergeSelected() {
   const picked = [...nodeSet];
@@ -3106,6 +3791,7 @@ function mergeSelected() {
 }
 function selectReference(id, { transform = false } = {}) {
   selected = [];
+  selectedRelations = [];
   setTool('select', false, { transform, deferRender: true });
   referenceSelection = id;
   referenceSelectionLayers = project.extensions.layers;
@@ -3499,6 +4185,7 @@ async function nodeClipboardAction(action, inPlace = false) {
           : transferObjects(project, [pasteNodes(project, clip, offset)], target, { preserveAttributes: true });
         validateProject(project);
         selected = copies.map((f) => f.id);
+        selectedRelations = [];
         markNodes(null, []);
       });
       return;
@@ -3510,7 +4197,17 @@ async function nodeClipboardAction(action, inPlace = false) {
       notify('跨多个对象的节点目前只能批量删除，请一次选择一条线的节点后复制');
       return;
     }
-    const clip = nodes ? copyNodes(project, f, [...nodeSet]) : copyObjects(project, selected);
+    const copyRelationIds = selectedRelations.filter((id) => {
+      const relation = (project.relations || []).find((item) => item.id === id);
+      return relation?.type === 'multipolygon' || read(relation, freeTag('type')) === 'multipolygon';
+    });
+    if (!nodes && !selected.length && selectedRelations.length && !copyRelationIds.length) {
+      notify('目前只支持复合面关系复制');
+      return;
+    }
+    const clip = nodes
+      ? copyNodes(project, f, [...nodeSet])
+      : copyObjects(project, selected, { relationIds: copyRelationIds });
     if (action === 'x') {
       // Ctrl+X/Ctrl+V is the explicit escape hatch from an intelligent road.
       // The pasted result must be an ordinary path with no parent identity.
@@ -3833,7 +4530,7 @@ function hitFeature(q, preferSelected, smartCenterMode = 'all', selectedFirst = 
   }
   const scene = $('scene'), z = osmZoom(effectiveScale);
   const textOnlyPoints = nearbyLabels.filter((f) => f.geometry === 'point' && !isLabelFeature(f) &&
-    (f.name || f.properties?.ref) && editable(f) && labelVisibleAtZoom(project, f, z, effectiveScale) && !geometryPaintedAtZoom(project, f, z));
+    (f.name || read(f, REF)) && editable(f) && labelVisibleAtZoom(project, f, z, effectiveScale) && !geometryPaintedAtZoom(project, f, z));
   if (textOnlyPoints.length) {
     let best = null;
     for (const feature of textOnlyPoints) for (const node of renderedLabels(scene, feature.id)) {
@@ -4429,7 +5126,9 @@ map.addEventListener('pointerdown', (e) => {
     }
   }
   const f = featureById(selected[0]);
+  const add = additiveSelectionActive(e) || touchTools.add;
   let target = hit(q, true, 'same-layer');
+  if (target && !add && !selected.includes(target.id)) selectedRelations = [];
   if (tool === 'select' && !target) {
     const ref = [...project.references].reverse().find(ref => referenceVisible(project, ref) &&
       !referenceLocked(project, ref) && referenceHit(ref, q, scale(), false));
@@ -4443,8 +5142,30 @@ map.addEventListener('pointerdown', (e) => {
       return;
     }
   }
+  if (tool === 'select' && !target) {
+    const memberTarget = hitMultipolygonMemberWay(project, q, {
+      tolerance: 8 / scale(),
+      zoom: osmZoom(zoomLevels.layoutScale),
+    });
+    if (memberTarget) {
+      target = featureById(memberTarget.featureId);
+      if (!add && !selected.includes(target?.id)) selectedRelations = [];
+    }
+  }
+  if (tool === 'select' && !target) {
+    const relationTarget = hitRelation(project, q, {
+      tolerance: 8 / scale(),
+      revision: contentRevision,
+      zoom: osmZoom(zoomLevels.layoutScale),
+      types: ['multipolygon'],
+    });
+    if (relationTarget) {
+      clickContext = null;
+      selectRelationIds([relationTarget.relationId], { additive: add });
+      return;
+    }
+  }
   referenceSelection = null;
-  const add = additiveSelectionActive(e) || touchTools.add;
   clickContext = { wasSelected: !!target && selected.includes(target.id), targetId: target?.id, q, add };
   const insertingNode = e.ctrlKey || e.metaKey;
   const moveSelectedNodes = insertingNode && nodeSet.size > 1 &&
@@ -4588,6 +5309,7 @@ map.addEventListener('pointerdown', (e) => {
     };
     if (!nodeFeatures?.length && !add && !target) {
       selected = [];
+      selectedRelations = [];
       markNodes(null, []);
     }
     render();
@@ -4599,7 +5321,7 @@ map.addEventListener('pointerdown', (e) => {
   if (!target.extensions?.svgSource) {
     drag = {
       type: 'objects',
-      ids: selected.includes(target.id) ? [...selected] : [target.id],
+      ids: selected.includes(target.id) ? selectedMoveIds() : [target.id],
       start: q,
       last: q,
       moved: false,
@@ -4760,8 +5482,17 @@ map.addEventListener('click', (e) => {
   }
   appendDraftPoint(q);
 });
+function reusePointFeatureAt(point) {
+  const existing = pointFeatureAtNode(project, point?.id);
+  if (!existing) return false;
+  selected = [existing.id];
+  notify(existing.category === active ? '该位置已有点要素，已选中' : '该节点已有点要素，已选中原对象');
+  scheduleRender();
+  return true;
+}
 function commitPointDrawing(point) {
   const text = isLabelCategoryId(active);
+  if (!text && reusePointFeatureAt(point)) return;
   if (sessionHistoryEnabled && !text && category(active)?.geometry === 'point') {
     const shared = point.id && Object.hasOwn(project.nodes, point.id);
     const nodeId = shared ? point.id : uid();
@@ -5142,6 +5873,7 @@ function endDrag() {
         y2: Math.max(...extent.map((q) => q.y)),
       };
       const scopeAnchor = featureById(d.targetId) || selected.map(featureById).find(Boolean);
+      if (!d.add) selectedRelations = [];
       const ids = selectWithinRegion(box, d.freeform ? d.points : boxRegion(box), scopeAnchor);
       selected = [...new Set([...(d.add ? d.before : []), ...ids])];
       selectedSpan = null;
@@ -5354,16 +6086,25 @@ function finish(closeArea = false) {
   }
   if (holeTarget) {
     const id = holeTarget,
-      points = draft.map((q) => ({ x: q.x, y: q.y })),
-      f = featureById(id);
+      points = draft.map((q) => ({ x: q.x, y: q.y }));
     try {
-      const result = holePreview(project, f, points);
+      const relationTarget = (project.relations || []).find((item) =>
+        item.id === id && relationTypeOf(item) === 'multipolygon') || null;
+      const f = featureById(id);
+      if (!relationTarget && (!f || f.geometry !== 'polygon')) throw Error('请选择一个面');
+      const existing = relationTarget || multipolygonRelationsForWays(project, [id])[0] || null;
+      // Validate against the full area: the ring can become an inner hole or a
+      // disjoint outer area, so every existing ring must stay untouched.
+      holePreview(project, existing || f, points);
+      let targetId = null;
       if (
         edit(() => {
-          selected = applyAreaResult(project, [id], result).map((f) => f.id);
-        }, '绘制孔洞')
+          const relation = existing || convertFeatureToMultipolygon(project, id);
+          appendRingWay(project, relation.id, points);
+          targetId = relation.id;
+        }, '绘制孔洞/不相连区')
       )
-        setTool('select');
+        selectRelationIds([targetId]);
     } catch (e) {
       notify(e.message);
     }
@@ -5458,6 +6199,7 @@ map.addEventListener('dblclick', (e) => {
   if (isCircleCategory(active,project)) return circleTool.beginAt(e);
   if (geometry === 'point') {
     const point = pointPlacement(q);
+    if (!isLabelCategoryId(active) && reusePointFeatureAt(point)) return;
     if (isLabelCategoryId(active)) {
       let placed;
       edit(() => {
@@ -6048,7 +6790,17 @@ function stepHistory(redo, preserveEngineering = false) {
       }
       if (!preserveEngineering) engineeringUI?.syncFromProject();
     })
-    .catch((error) => notify('读取历史记录失败：' + error.message));
+    .catch((error) => {
+      console.error('[B3] stepHistory 恢复失败', {
+        project: project?.id,
+        history: history.length,
+        future: future.length,
+        assets: historyCodec.assetIds().length,
+        error: error.message,
+        stack: error.stack,
+      });
+      notify('读取历史记录失败：' + error.message);
+    });
   return historyWork;
 }
 $('undo').onclick = async () => {
@@ -6115,7 +6867,7 @@ async function saveProjectFile(saveAs = false) {
   const savedProject = project, savedRevision = revision;
   try {
     const name = filename() + '.ofmp';
-    const data = JSON.stringify(roadMetricsForSave(project), null, 2);
+    const data = serializeProject(roadMetricsForSave(project));
     const saved = window.desktop?.saveProject
       ? await window.desktop.saveProject(name, data, saveAs, savedProject.id)
       : await saveFile(name, data);
@@ -6222,14 +6974,26 @@ window.desktop?.onProjectReading?.(() => {
 });
 async function openDesktopProject(result){
   if(dirty&&!confirm(t('打开其他项目？当前更改将保留在自动恢复文件中，请先保存需要保留的内容。')))return false;
-  let incomingId, incomingName;
+  let incomingId, incomingName, importedOsm = false;
   const open = async () => {
-    const incoming = result.project ?? JSON.parse(result.data);
-    if (result.token && (typeof incoming?.id !== 'string' || !/^[\w-]{1,100}$/.test(incoming.id)))
+    const raw = result.project ?? result.data;
+    let incoming;
+    if (typeof raw === 'string' && isOsmXml(raw)) {
+      // `.osm` 文件直接导入成一个新的平面项目；oid 保留 XML id。
+      const imported = importOsmXml(raw, {
+        name: (result.path || result.name || 'OSM 导入').replace(/^.*[\\/]/, '').replace(/\.(osm|xml)$/i, ''),
+      });
+      incoming = imported.project;
+      importedOsm = true;
+      const missing = imported.warnings.find((warning) => warning.code === 'relation-missing-members');
+      if (missing) notify(`OSM 导入完成：${missing.count} 个关系成员位于文件范围外，已跳过`);
+      else if (imported.warnings.length) notify(`OSM 导入完成，有 ${imported.warnings.length} 条提示`);
+    } else incoming = result.project ?? JSON.parse(result.data);
+    if (result.token && !importedOsm && (typeof incoming?.id !== 'string' || !/^[\w-]{1,100}$/.test(incoming.id)))
       throw Error('项目数据无效');
     incomingId = incoming.id;
     incomingName = incoming.name;
-    const filePath = result.path || result.name || '';
+    const filePath = importedOsm ? '' : result.path || result.name || '';
     const state = await window.desktop?.planetEditState?.();
     if (state && (incoming.id === state.parentId || incoming.id === state.localId)) {
       const parent = await window.desktop.recoverProject(state.parentId, !state.done);
@@ -6251,8 +7015,8 @@ async function openDesktopProject(result){
     await welcomeFrame();
     await open();
   } else await runProgress('打开项目', open);
-  openedProjectFile = { id: incomingId, path: result.path || result.name || '' };
-  if(result.token)await window.desktop.projectOpened?.(result.token, { id: incomingId, name: incomingName });
+  openedProjectFile = importedOsm ? null : { id: incomingId, path: result.path || result.name || '' };
+  if(result.token && !importedOsm) await window.desktop.projectOpened?.(result.token, { id: incomingId, name: incomingName });
   return true;
 }
 $('fileOpen').onchange = async (e) => {
@@ -6267,6 +7031,43 @@ $('fileOpen').onchange = async (e) => {
   } catch (error) {
     startScreen?.show('打开失败：' + error.message);
     notify('打开失败：' + error.message);
+  }
+  e.target.value = '';
+};
+async function importOsmData() {
+  try {
+    if (window.desktop?.openProject) {
+      const result = await window.desktop.openProject(undefined, 'osm');
+      if (result && await openDesktopProject(result) && mobile) await saveAndroidLibraryProject();
+    } else $('fileOsm').click();
+  } catch (error) {
+    startScreen?.show('导入 OSM 失败：' + error.message);
+    notify('导入 OSM 失败：' + error.message);
+  }
+}
+async function importOfmpProject() {
+  try {
+    if (window.desktop?.openProject) {
+      const result = await window.desktop.openProject(undefined, 'ofmp');
+      if (result && await openDesktopProject(result) && mobile) await saveAndroidLibraryProject();
+    } else $('fileOpen').click();
+  } catch (error) {
+    startScreen?.show('打开失败：' + error.message);
+    notify('打开失败：' + error.message);
+  }
+}
+$('fileOsm').onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  try {
+    const diskPath = window.desktop?.filePath?.(file);
+    const result = diskPath
+      ? await window.desktop.openProject(diskPath, 'osm')
+      : { data: await file.text(), name: file.name };
+    if (result && await openDesktopProject(result) && mobile) await saveAndroidLibraryProject();
+  } catch (error) {
+    startScreen?.show('导入 OSM 失败：' + error.message);
+    notify('导入 OSM 失败：' + error.message);
   }
   e.target.value = '';
 };
@@ -6328,6 +7129,7 @@ const exportDialogController = mapExportDialog(
 function openMapExport(region = null) {
   planetExportRegion = region;
   exportDialogController.open();
+  resetOsmExportBounds();
   updateExportFormatOptions();
   showFloatingDialog($('exportDialog'));
 }
@@ -6386,11 +7188,13 @@ function openAndroidImport() {
   file.dataset.originalAccept ??= file.accept;
   androidChoice('androidImportSource', '导入来源', 'import', [
     ['saved', '从软件存档导入', 'open'],
-    ['image', '导入图片', 'image'],
-    ['file', '导入文件', 'import'],
+    ['image', '导入底图（图片 / PDF）', 'image'],
+    ['osm', '导入 OSM 数据', 'map'],
+    ['file', '导入自定义文件', 'import'],
   ], 'image', kind => {
     if (kind === 'saved') return openAndroidProjectImport();
-    file.accept = kind === 'image' ? 'image/*,.svg' : file.dataset.originalAccept;
+    if (kind === 'osm') return $('fileOsm').click();
+    file.accept = kind === 'image' ? 'image/*,.svg,.pdf,application/pdf,.tif,.tiff' : file.dataset.originalAccept;
     file.click();
   });
 }
@@ -6453,14 +7257,65 @@ function planetExportOptions() {
   select.addEventListener('change', update);
   update();
 }
+const OSM_EXPORT_NOTE = 'OSM 导出只写入 OSM 实体；对象样式、智能道路装配体、文字、底图和高程等 OFMP 私有数据不会保存，可能有信息损失。读入时的 oid 会尽量保留。';
+function projectOsmExportBounds() {
+  // Imported OSM projects keep the source bbox. Only that persisted reference
+  // may fill the dialog; an unrelated previous export must never leak in.
+  const source = project.extensions?.osmSource;
+  const bbox = source?.bbox;
+  if (!bbox || ![bbox.minlon, bbox.minlat, bbox.maxlon, bbox.maxlat].every(Number.isFinite))
+    return null;
+  const extent = source.extent;
+  const stale = !extent ||
+    Math.abs(Number(extent.width) - Number(project.extent.width)) > 1e-6 ||
+    Math.abs(Number(extent.height) - Number(project.extent.height)) > 1e-6;
+  return {
+    topLeft: { lon: bbox.minlon, lat: bbox.maxlat },
+    bottomRight: { lon: bbox.maxlon, lat: bbox.minlat },
+    stale,
+  };
+}
+function resetOsmExportBounds() {
+  const bounds = projectOsmExportBounds();
+  const values = bounds
+    ? {
+        exportOsmWest: bounds.topLeft.lon,
+        exportOsmNorth: bounds.topLeft.lat,
+        exportOsmEast: bounds.bottomRight.lon,
+        exportOsmSouth: bounds.bottomRight.lat,
+      }
+    : { exportOsmWest: '', exportOsmNorth: '', exportOsmEast: '', exportOsmSouth: '' };
+  for (const [id, value] of Object.entries(values)) {
+    const input = $(id);
+    if (input) input.value = String(value);
+  }
+  const note = $('exportOsmNote');
+  if (note) {
+    note.textContent = !bounds ? '当前项目没有地理参考，请填写画布左上角和右下角的经纬度；留空无法导出。'
+      : bounds.stale ? '项目画布尺寸已改变，导入时的经纬度参考可能已失效；请确认坐标后再导出。'
+        : OSM_EXPORT_NOTE;
+  }
+}
 $('export').onclick = () => {
   if (isPlanet(project)) planetExportOptions();
   else openMapExport();
 };
 function updateExportFormatOptions() {
   const format = $('exportFormat').value;
-  $('exportImageQuality').disabled = !['jpeg', 'webp', 'pdf'].includes(format);
-  if (exportGalleryButton) exportGalleryButton.disabled = exportingMap || !['png', 'jpeg', 'webp'].includes(format);
+  const osm = format === 'osm';
+  $('exportImageQuality').disabled = osm || !['jpeg', 'webp', 'pdf'].includes(format);
+  if (exportGalleryButton) exportGalleryButton.disabled = exportingMap || osm || !['png', 'jpeg', 'webp'].includes(format);
+  for (const id of ['exportMapMode', 'exportZoom', 'exportWidth', 'exportImageQuality'])
+    $(id).closest('label').hidden = osm;
+  const layerHeading = document.querySelector('#exportDialog .export-layer-heading');
+  if (layerHeading) layerHeading.hidden = osm;
+  $('exportLayers').hidden = osm;
+  $('exportMapNote').hidden = osm;
+  $('exportOsmFields').hidden = !osm;
+  $('exportOsmNote').hidden = !osm;
+  if (osm) {
+    $('exportLineColors').hidden = true;
+  } else $('exportLineColors').hidden = $('exportMapMode').value !== 'line';
 }
 $('exportFormat').addEventListener('change', updateExportFormatOptions);
 // Changing the map form can also restore its separately remembered format.
@@ -6487,15 +7342,34 @@ async function exportMap(gallery) {
   try {
     await runProgress('导出地图', async (update) => {
       const region = planetExportRegion;
+      const documentProject = planetUI?.parentProject() || project;
+      const projectPath = await window.desktop?.projectPath?.(documentProject.id);
+      const exportName = exportFileBase(documentProject, projectPath ||
+        (openedProjectFile?.id === documentProject.id ? openedProjectFile.path : ''));
+      if (format === 'osm') {
+        if (isPlanet(project)) throw Error('星球总览请先进入局部窗口后再导出 OSM');
+        const raw = ['exportOsmWest', 'exportOsmNorth', 'exportOsmEast', 'exportOsmSouth']
+          .map((id) => $(id).value);
+        if (raw.some((value) => String(value).trim() === ''))
+          throw Error('请填写完整的画布经纬度范围');
+        const topLeft = { lon: Number($('exportOsmWest').value), lat: Number($('exportOsmNorth').value) };
+        const bottomRight = { lon: Number($('exportOsmEast').value), lat: Number($('exportOsmSouth').value) };
+        const result = exportOsmXml(project, { topLeft, bottomRight });
+        await update(60, '写出 OSM 文件');
+        const ok = await saveFile(exportName + '.osm', result.xml, 'application/xml');
+        if (ok) {
+          $('exportDialog').close();
+          notify(result.warnings.length
+            ? `OSM 已导出（非 OSM 数据可能丢失），${result.warnings.length} 条提示`
+            : 'OSM 已导出（非 OSM 数据可能丢失）');
+        }
+        return;
+      }
       const extent = region ? { width: region.box.w, height: region.box.h } : project.extent;
       const { width, height } = exportDimensions($('exportWidth').value, extent);
       const quality = Number($('exportImageQuality').value) / 100;
       if (!Number.isFinite(quality) || quality < .5 || quality > 1) throw Error('图片质量应为 50–100');
       const {mode,options}=exportDialogController.value();
-      const documentProject = planetUI?.parentProject() || project;
-      const projectPath = await window.desktop?.projectPath?.(documentProject.id);
-      const exportName = exportFileBase(documentProject, projectPath ||
-        (openedProjectFile?.id === documentProject.id ? openedProjectFile.path : ''));
       await update(15, '渲染导出地图');
       const mapProject = region ? await planetUI.prepareMapExport(region, update) : project;
       if (region) {
@@ -6899,6 +7773,11 @@ window.addEventListener('keydown', (e) => {
     } else deleteSelected();
     return;
   }
+  if (key('cancel') && holeTarget) {
+    e.preventDefault();
+    setTool('select', true, { preserveSelection: true });
+    return;
+  }
   if ((key('finish') || key('cancel')) && draft.length) {
     e.preventDefault();
     finish();
@@ -7057,7 +7936,8 @@ function commandEnabled(action) {
     if (action === 'cancel') return tool === 'measure' || !!planetUI?.isPlacing();
   }
   const features = selectedFeatures(), paths = features.filter(f => ['line', 'polygon'].includes(f.geometry));
-  if (['copy', 'cut'].includes(action)) return features.length > 0;
+  if (action === 'copy') return features.length > 0 || selectedRelations.length > 0;
+  if (action === 'cut') return features.length > 0;
   if (['reverse', 'smooth', 'simplify', 'joinPaths', 'breakPaths'].includes(action)) return paths.length > 0;
   if (action === 'continue') return features.length === 1 && paths.length === 1 && !paths[0].extensions?.svgSource &&
     editable(paths[0]) && (paths[0].geometry === 'line' || paths[0].openPath);
@@ -7073,8 +7953,8 @@ function commandEnabled(action) {
     return !!ref && !referenceLocked(project,ref) && !ref.projectionMesh && !ref.svgMarkup && ref.kind!=='vector';
   }
   if (action === 'finish') return draft.length > 1;
-  if (['deleteFeature', 'merge'].includes(action))
-    return selected.length > 0;
+  if (action === 'deleteFeature') return selected.length > 0 || selectedRelations.length > 0;
+  if (action === 'merge') return selected.length > 0;
   if (action === 'undo') return draft.length > 0 || history.length > 0;
   if (action === 'redo') return future.length > 0;
   return true;
@@ -7085,13 +7965,15 @@ const planetOverviewUnavailable = new Set([
   'insertNode', 'hole', 'snap', 'hideLayer', 'lockLayer', 'layerOpacity', 'viewOnly',
   'labels',
   'simplify', 'smooth', 'boolean', 'joinRoad', 'connector', 'roundabout', 'railwayDouble',
-  'railwayTurnout', 'railwayPlatform', 'engineering', 'fill', 'check', 'inspector',
+  'railwayTurnout', 'railwayPlatform', 'engineering', 'fill', 'check', 'inspector', 'relations',
   'interface:showShortcutHints', 'interface:showLayerBadge', 'interface:showMapCaption',
   'interface:showDrawingToolbar',
 ]);
 function runCommand(action) {
   if (mobile && action === 'import') return openAndroidImport();
   if (mobile && ['shortcuts', 'interface:showShortcutHints'].includes(action)) return;
+  if (action === 'importOsm') return importOsmData();
+  if (action === 'importOfmp') return importOfmpProject();
   if (action === 'exportTerrain') return terrainExport(project, saveFile);
   if (isPlanet(project) && !planetUI?.isEditing?.() && planetOverviewUnavailable.has(action) &&
       !(mobile && ['paste', 'pasteInPlace'].includes(action) && nodeClipboard?.format === 'ofmp-image-clipboard')) return;
@@ -7131,7 +8013,7 @@ function runCommand(action) {
     return;
   }
   if (action === 'clearSelection') {
-    selected = []; referenceSelection = null; markNodes(null,[]); render(); panels(); return;
+    selected = []; referenceSelection = null; selectedRelations = []; markNodes(null,[]); render(); panels(); return;
   }
   if (action === 'raiseLevel' || action === 'lowerLevel') {
     const delta = action === 'raiseLevel' ? 1 : -1;
@@ -7164,6 +8046,7 @@ function runCommand(action) {
   if (action === 'selectAll') {
     const anchor = selected.map(featureById).find(Boolean);
     setTool('select', false, { preserveSelection: true });
+    selectedRelations = [];
     const box = { x: 0, y: 0, x2: project.extent.width, y2: project.extent.height };
     selected = selectWithinRegion(box, boxRegion(box), anchor, true);
     selectedSpan = null;
@@ -7176,7 +8059,7 @@ function runCommand(action) {
     const tab=TAB_COMMANDS[action];
     if(tab==='fill'&&!fillUI?.isOpen())$('fillTool').click();
     if(tab==='engineering'&&!engineeringUI?.isActive())engineeringUI?.begin();
-    if(tab==='road'&&!document.querySelector('#properties [data-tab="road"]'))chooseLayer('street');
+    if(tab==='object'&&!document.querySelector('#properties [data-tab="object"]'))chooseLayer('street');
     if(getComputedStyle(document.querySelector('.inspector')).display==='none')sidebars.toggleRight();
     document.querySelector(`#properties [data-tab="${tab}"]`)?.click();return;
   }
@@ -7242,6 +8125,9 @@ function runCommand(action) {
   if (action === 'joinPaths') return mergeSelected();
   if (action === 'breakPaths') return disconnectSelected();
   if (action === 'inspector') return !mobile && sidebars.toggleRight();
+  if (action === 'relations') return relationUI?.open();
+  if (action === 'multipolygonCreate') return createMultipolygonCommand();
+  if (action === 'multipolygonUpdate') return updateMultipolygonCommand();
   if (action === 'contentPanel') return sidebars.toggleLeft();
   if (action === 'draw') {
     planetUI?.toMap();
@@ -7253,7 +8139,18 @@ function runCommand(action) {
   if (action === 'chooseLayer') return layerPicker.open();
   if (advanced?.command(action)) return;
   if (action === 'hole') {
+    const relation = selectedRelations.length === 1
+      ? (project.relations || []).find((item) =>
+        item.id === selectedRelations[0] && relationTypeOf(item) === 'multipolygon')
+      : null;
     const f = featureById(selected[0]);
+    if (relation) {
+      active = relationAreaCategory(relation) || 'park';
+      setTool('polygon', true);
+      holeTarget = relation.id;
+      render();
+      return;
+    }
     if (selected.length !== 1 || f?.geometry !== 'polygon') return notify('请选择一个面');
     active = f.category;
     setTool('polygon', true);
@@ -7377,6 +8274,45 @@ function runCommand(action) {
   }
   if ($(action) && !$(action).disabled) $(action).click();
 }
+const RELATION_MENU_LABELS = {
+  multipolygon: '复合面',
+  boundary: '边界',
+  'administrative-boundary': '行政边界',
+  route: '线路',
+  route_master: '线路总表',
+  restriction: '转向限制',
+  public_transport: '站点组',
+  associatedStreet: '地址关联',
+};
+const RELATION_MENU_LIMIT = 10;
+
+/**
+ * Right-click candidates: multipolygons containing the point first (smallest
+ * area first), then other relation types by distance. Beyond the limit the
+ * remainder folds into one submenu so the main menu stays short.
+ */
+function relationContextItems(q) {
+  const candidates = relationCandidatesAt(project, q, {
+    tolerance: 10 / scale(),
+    revision: contentRevision,
+    zoom: osmZoom(zoomLevels.layoutScale),
+  });
+  if (!candidates.length) return [];
+  const items = candidates.map(({ relation }) => {
+    const type = relationTypeOf(relation);
+    return {
+      label: relation.name || read(relation, freeTag('name')) || read(relation, freeTag('ref')) ||
+        RELATION_MENU_LABELS[type] || type || '关系',
+      action: () => selectRelationIds([relation.id]),
+    };
+  });
+  if (items.length <= RELATION_MENU_LIMIT) return [...items, { separator: true }];
+  return [
+    ...items.slice(0, RELATION_MENU_LIMIT),
+    { label: '选择其他关系…', children: items.slice(RELATION_MENU_LIMIT) },
+    { separator: true },
+  ];
+}
 map.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   closeMenu();
@@ -7408,15 +8344,25 @@ map.addEventListener('contextmenu', (e) => {
   }
   if (!target && !selected.length)
     return showMenu(
-      arrangeContextMenu([
-        {label:'插入节点',disabled:!nearestModifierNodeTarget('insert',q),action:()=>insertNodeAt(q)},
-        { label: '粘贴到当前图层', shortcut: 'Ctrl+V', action: () => nodeClipboardAction('v') },
-        { label: '原位粘贴', shortcut: 'Ctrl+Alt+V', action: () => nodeClipboardAction('v', true) },
-        { separator: true },
-        { label: '撤销', disabled: !history.length, action: () => runCommand('undo') },
-        { label: '适合画布', action: fit },
-        { label: '导入…', action: () => $('import').click() },
-      ],settings(project).shortcuts,shortcutLabel),
+      [
+        ...relationContextItems(q),
+        ...(selectedMultipolygonRelation()
+          ? [
+            { label: '绘制孔洞/不相连区', action: () => runCommand('hole') },
+            { label: '更新多面关系…', action: updateMultipolygonCommand },
+            { separator: true },
+          ]
+          : []),
+        ...arrangeContextMenu([
+          {label:'插入节点',disabled:!nearestModifierNodeTarget('insert',q),action:()=>insertNodeAt(q)},
+          { label: '粘贴到当前图层', shortcut: 'Ctrl+V', action: () => nodeClipboardAction('v') },
+          { label: '原位粘贴', shortcut: 'Ctrl+Alt+V', action: () => nodeClipboardAction('v', true) },
+          { separator: true },
+          { label: '撤销', disabled: !history.length, action: () => runCommand('undo') },
+          { label: '适合画布', action: fit },
+          { label: '导入…', action: () => $('import').click() },
+        ],settings(project).shortcuts,shortcutLabel),
+      ],
       e.clientX,
       e.clientY,
     );
@@ -7428,6 +8374,7 @@ map.addEventListener('contextmenu', (e) => {
   render();
   panels();
   const items = [
+    ...multipolygonContextItems(),
     {label:'自由变换…',action:()=>runCommand('freeTransform')},
     ...(f.category === 'svg_text'
       ? [{ label: '转换为地名', action: () => edit(() => transferObjects(project, [f], 'label_suburb')) }]
@@ -7625,6 +8572,7 @@ async function loadProject(data, { keepPlanetEdit = false, deferWelcome = false,
   if (engineeringUI?.isActive()) engineeringUI.close();
   await advanced?.flush();
   markNodes(null, []);
+  selectedRelations = [];
   // Object URLs belong to the old project.  Releasing them before preparing
   // previews for the new project prevents two large SVG scenes from coexisting
   // during an open operation.
@@ -7670,6 +8618,14 @@ async function loadProject(data, { keepPlanetEdit = false, deferWelcome = false,
   viewOnly = p.extensions.layers?.viewOnly || null;
   draft = [];
   continuing = null;
+  console.info('[B3] loadProject 清空历史', {
+    previousProject: project?.id,
+    nextProject: p.id,
+    planet: isPlanet(p),
+    history: history.length,
+    future: future.length,
+    assets: historyCodec.assetIds().length,
+  });
   history = [];
   future = [];
   historyCodec.reset();
@@ -7717,7 +8673,16 @@ async function loadProject(data, { keepPlanetEdit = false, deferWelcome = false,
   if (damaged) notices.push(`部分存档已损坏，已跳过 ${damaged} 项异常数据并打开其余内容`);
   notify(notices.join('。') || '项目已打开');
 }
-window.__ofmpLoadProjectForTest = loadProject;
+// End-to-end fixtures keep a project-shaped variable alive across reloads.
+// Return the loaded layered project and expose a real save snapshot so tests
+// exercise the persistence boundary instead of relying on object identity.
+window.__ofmpLoadProjectForTest = async (data) => {
+  await loadProject(data);
+  return project;
+};
+window.__ofmpSelectRelationForTest = (id) => selectRelationIds([id]);
+window.__ofmpSelectFeatureForTest = (ids) => selectFeatureIds(Array.isArray(ids) ? ids : [ids]);
+window.__ofmpSaveProjectForTest = () => JSON.parse(serializeProject(project));
 function updateCameraScale(renderScale,layoutScale=renderScale){
   const percent=renderScale*100;
   const text='Z '+osmZoom(layoutScale).toFixed(1)+' · '+(percent<1?percent.toFixed(2):Math.round(percent))+'%',
@@ -7730,18 +8695,50 @@ function updateCameraScale(renderScale,layoutScale=renderScale){
   }
 }
 async function activateWorkspace(data,viewport){
+  console.info('[B3] activateWorkspace start', {
+    from: project?.id,
+    to: data?.id,
+    planet: isPlanet(data),
+    history: history.length,
+    future: future.length,
+    assets: historyCodec.assetIds().length,
+  });
   await advanced?.flush();
   const state={project,selected,active,activeLabelPlace,drawingCategory,lastEditableCategory,history,future,hidden,locked,view:{...view},dirty,contentRevision,revision,snapshotCache,persistedSnapshot,viewOnly,referenceSelection};
   project=validateProject(data);selected=[];history=[];future=[];hidden=new Set(project.extensions.layers?.hidden||[]);locked=new Set(project.extensions.layers?.locked||[]);viewOnly=project.extensions.layers?.viewOnly||null;
+  historyCodec.beginProject(project.id);
   project.name = state.project.name;
   referenceSelection=null;markNodes(null,[]);draft=[];continuing=null;snapshotCache=persistedSnapshot=null;
   view={...viewport};contentRevision++;invalidateScene();zoomLevels.reset(scale());setTool('select',false,{deferRender:true});
-  await advanced?.hydrate();render();panels();return state;
+  await advanced?.hydrate();render();panels();
+  console.info('[B3] activateWorkspace done', {
+    project: project?.id,
+    planet: isPlanet(project),
+    history: history.length,
+    future: future.length,
+    assets: historyCodec.assetIds().length,
+  });
+  return state;
 }
 async function restoreWorkspace(state){
+  console.info('[B3] restoreWorkspace start', {
+    from: project?.id,
+    to: state?.project?.id,
+    history: history.length,
+    restoredHistory: state?.history?.length,
+    restoredFuture: state?.future?.length,
+    assets: historyCodec.assetIds().length,
+  });
   await advanced?.flush();
   ({project,selected,active,activeLabelPlace,drawingCategory,lastEditableCategory,history,future,hidden,locked,view,dirty,contentRevision,revision,snapshotCache,persistedSnapshot,viewOnly,referenceSelection}=state);
+  historyCodec.beginProject(project.id);
   markNodes(null,[]);draft=[];continuing=null;invalidateScene();zoomLevels.reset(scale());setTool('select',false,{deferRender:true});await advanced?.hydrate();render();panels();
+  console.info('[B3] restoreWorkspace done', {
+    project: project?.id,
+    history: history.length,
+    future: future.length,
+    assets: historyCodec.assetIds().length,
+  });
 }
 function nearestOnLine(f, q) {
   return f ? (f.nodes.length > 4096 ? nodeWindow(project, f).nearestSegment(q) : nearestBoundary(project, f, q)) : null;
@@ -8056,6 +9053,13 @@ async function historyJump(index) {
   const before = project,
     rev = contentRevision;
   try {
+    const target = states[index];
+    console.info('[B3] historyJump 开始恢复', {
+      index,
+      total: states.length,
+      targetKind: target?.__ofmp_history ? 'disk-ref' : 'memory',
+      assets: historyCodec.assetIds().length,
+    });
     const restored = validateProject(await restoreHistoryState(states[index]));
     if (project !== before || contentRevision !== rev || drag || draft.length) return;
     project = restored;
@@ -8066,6 +9070,14 @@ async function historyJump(index) {
     engineeringUI?.syncFromProject();
     changed();
   } catch (error) {
+    console.error('[B3] historyJump 恢复失败', {
+      project: project?.id,
+      index,
+      total: states.length,
+      assets: historyCodec.assetIds().length,
+      error: error.message,
+      stack: error.stack,
+    });
     notify('读取历史记录失败：' + error.message);
   }
 }
@@ -8250,7 +9262,7 @@ engineeringUI = installEngineeringTool({
           Math.min(points.length, segment + 6)).map(({ x, y }) => ({ x, y })) };
       const projected = projectOnGuide(guide, drawingCategory ? finiteHit : endpoint || q);
       if (!projected) continue;
-      const oneway = feature.properties?.oneway;
+      const oneway = read(feature, ONEWAY);
       best = { guide, ...projected, distance: finiteHit.d,
         road: isRoad(feature.category),
         direction: oneway === 'yes' || oneway === true ? 1 : oneway === '-1' ? -1 : null };
@@ -8270,7 +9282,7 @@ engineeringUI = installEngineeringTool({
       (scope === 'rail' ? isRail(item.category) : isRoad(item.category)));
     if (!feature) return [];
     const points = feature.nodes.map((id) => scene.nodes[id]).filter(Boolean);
-    const oneway = feature.properties?.oneway;
+    const oneway = read(feature, ONEWAY);
     const direction = oneway === 'yes' || oneway === true ? 1 :
       oneway === '-1' ? -1 : null;
     const result = [];
@@ -8306,7 +9318,7 @@ engineeringUI = installEngineeringTool({
         b: { x: points[segment + 1].x, y: points[segment + 1].y },
         sourcePoints: points.slice(Math.max(0, segment - 4),
           Math.min(points.length, segment + 6)).map(({ x, y }) => ({ x, y })) };
-      const oneway = feature.properties?.oneway;
+      const oneway = read(feature, ONEWAY);
       return { guide, point: { x: hit.x, y: hit.y },
         direction: oneway === 'yes' || oneway === true ? 1 :
           oneway === '-1' ? -1 : null };
@@ -8455,6 +9467,7 @@ window.__ofmpInputDebug = () => ({
   tool,
   drag: drag?.type || null,
   selected: [...selected],
+  selectedRelations: [...selectedRelations],
   selectedSpan: selectedSpan ? { ...selectedSpan } : null,
   continuing: continuing ? { ...continuing } : null,
   faces: project.features.filter(f=>f.geometry==='polygon').map(f=>({id:f.id,openPath:!!f.openPath,nodes:[...f.nodes],gaps:f.extensions?.boundaryGaps||[]})),
@@ -8491,7 +9504,7 @@ window.__ofmpPerformanceTarget = () => {
   }
   return null;
 };
-window.__ofmpSelectionSummary = () => ({ selected, nodeOwner, nodes: nodeSet.size, tool, active, viewOnly,
+window.__ofmpSelectionSummary = () => ({ selected, selectedRelations, nodeOwner, nodes: nodeSet.size, tool, active, viewOnly,
   referenceSelection,
   selectedFeatures: selected.map((id) => featureById(id)).filter(Boolean).map((feature) => ({
     id: feature.id, category: feature.category, geometry: feature.geometry, nodes: feature.nodes?.length, visible: visible(feature),
@@ -8554,6 +9567,19 @@ administrativeUI=installAdministrativeTool({map,getProject:()=>project,getScale:
   getRevision:()=>contentRevision,getGeometryRevision:()=>geometryRevision,coord,edit,render:scheduleRender,setTool,visible,editable,notify,
   onCursor:q=>{cursorOnMap=true;cursorWorld=q;$('position').textContent=`X ${Math.round(q.x)} m · Y ${Math.round(q.y)} m · Z ${osmZoom(zoomLevels.layoutScale).toFixed(1)}`;},
   select:ids=>{selected=ids;}});
+relationUI=installRelationPanel({
+  getProject:()=>project,
+  getSelectedRelationIds:()=>selectedRelations,
+  getSelectedFeatures:()=>selected.map(featureById).filter(Boolean),
+  setSelectedRelations:selectRelationIds,
+  setSelectedFeatures:selectFeatureIds,
+  zoomToRelations,
+  edit,
+  command: runCommand,
+  notify,
+  onClose:()=>selectRelationIds([]),
+  refresh:()=>{render();panels();},
+});
 const sidebars = installSidebars();
 const layerPicker = installLayerPicker({
   onModeChange: (mode) => {
@@ -8682,6 +9708,7 @@ advanced = installAdvanced({
     selected = ids;
     markNodes(null, []);
   },
+  selectRelations: (ids) => selectRelationIds(ids),
   mountRailwaySmoothing: (dialog, enabled) => railwayUI.mountSmooth(dialog, enabled),
   applyRailwaySmoothing: (simplify) => railwayUI.apply(simplify),
   preferencesChanged: () => { snapshotCache = null; dirty = true; },
@@ -8700,7 +9727,7 @@ advanced = installAdvanced({
   },
   clearIssueFocus: () => { issueFocus = null; render(); },
   restoreSnapshot: (data, label) => {
-    const restored = validateProject(JSON.parse(data));
+    const restored = validateProject(stripLegacySnapshotTags(JSON.parse(data)));
     if (restored.id !== project.id) throw Error('快照属于其他项目');
     edit(() => {
       project = restored;
@@ -8729,14 +9756,57 @@ if (mobile) {
 }
 search.setAttribute('aria-label', '搜索图层');
 document.querySelector('.layer-actions').after(search);
+layerFilterBar = document.createElement('div');
+layerFilterBar.id = 'layerFilter';
+layerFilterBar.className = 'layer-filter';
+layerFilterBar.setAttribute('role', 'toolbar');
+layerFilterBar.setAttribute('aria-label', '图层筛选');
+search.after(layerFilterBar);
+layerFilterBar.onclick = (event) => {
+  if (event.target.closest('[data-layer-clear]')) {
+    layerDomainFilter.clear();
+    layerGroupFilter = null;
+    panels();
+    return;
+  }
+  const button = event.target.closest('[data-layer-domain]');
+  if (!button) return;
+  const domain = button.dataset.layerDomain;
+  const current = effectiveLayerDomains();
+  if (!current) layerDomainFilter = new Set([domain]);
+  else if (current.has(domain)) {
+    current.delete(domain);
+    layerDomainFilter = current;
+  } else {
+    current.add(domain);
+    layerDomainFilter = current;
+  }
+  panels();
+};
 if (mobile) {
   const columns = document.createElement('div');
   columns.className = 'android-layer-columns';
   const categories = document.createElement('nav');
   categories.className = 'android-layer-categories';
   categories.setAttribute('aria-label', '图层类别');
-  search.after(columns);
+  layerFilterBar.after(columns);
   columns.append(categories, $('layerList'));
+} else {
+  const browser = document.createElement('div');
+  browser.className = 'layer-browser';
+  layerTabsBar = document.createElement('nav');
+  layerTabsBar.id = 'layerTabs';
+  layerTabsBar.className = 'layer-tabs';
+  layerTabsBar.setAttribute('aria-label', '图层类别');
+  layerTabsBar.onclick = (event) => {
+    const button = event.target.closest('[data-layer-tab]');
+    if (!button) return;
+    layerGroupFilter = button.dataset.layerTab === '__all__' ? null : button.dataset.layerTab;
+    panels();
+    document.getElementById('layerSearch')?.blur();
+  };
+  layerFilterBar.after(browser);
+  browser.append(layerTabsBar, $('layerList'));
 }
 search.oninput = () => {
   layerQuery = search.value;
@@ -8877,7 +9947,7 @@ const geometryTools = [
   toolButton('simplifyTool', '简化所选线或面的节点', 'simplify'),
   toolButton('smoothTool', '平滑所选线或面的轮廓', 'smooth'),
   toolButton('booleanTool', '对所选面进行合并、相交或相减', 'boolean'),
-  toolButton('holeTool', '在选中的面内绘制孔洞', 'hole'),
+  toolButton('holeTool', '在选中的面内绘制孔洞或不相连区', 'hole'),
   toolButton('reverseTool', '反转所选线路的节点方向', 'reverse'),
 ];
 const separator = () => document.createElement('i');
@@ -9176,7 +10246,7 @@ function installAndroidSelectionBar() {
   images.append(imageMore);
   const moreItems = [
     ['freeTransform', '自由变换', 'transform'], ['simplify', '简化节点', 'simplify'], ['smooth', '平滑线形', 'smooth'],
-    ['boolean', '面布尔运算', 'boolean'], ['hole', '绘制孔洞', 'hole'], ['reverse', '反转线方向', 'reverse'],
+    ['boolean', '面布尔运算', 'boolean'], ['hole', '绘制孔洞/不相连区', 'hole'], ['reverse', '反转线方向', 'reverse'],
   ];
   add(objects, 'androidCopy', '复制', 'copy', 'copy');
   const cut = add(objects, 'androidCut', '剪切', 'cut', 'cut');
@@ -9246,7 +10316,9 @@ function installAndroidSelectionBar() {
     const commands = (nodeMode ? moreItems.slice(1, 3) : moreItems).map(([command, label, icon]) => ({
       label, icon: editorToolIcon(icon),
       disabled: command === 'boolean' ? areas.length < 2 :
-        command === 'hole' ? features.length !== 1 || areas.length !== 1 : !commandEnabled(command),
+        command === 'hole'
+          ? !(features.length === 1 && areas.length === 1) && !selectedMultipolygonRelation()
+          : !commandEnabled(command),
       action: () => { sidebars.closeMobile(); runCommand(command);  },
     }));
     if (!nodeMode) {
@@ -9506,7 +10578,7 @@ async function saveAndroidLibraryProject(copy = false) {
   const owner = project, savedRevision = contentRevision;
   const data = roadMetricsForSave(owner);
   const document = copy ? { ...data, id: crypto.randomUUID(), name: data.name + t(' 副本') } : data;
-  await startScreen.save(document, JSON.stringify(document), androidThumbnail(data));
+  await startScreen.save(document, serializeProject(document), androidThumbnail(data));
   if (copy) { notify('已创建副本'); return; }
   if (project !== owner || contentRevision !== savedRevision) return;
   dirty = false;
@@ -9674,6 +10746,7 @@ document.querySelector('.snap-settings').append(edgeLabel);
 const autosave = new AutosaveController({
   getProject: () => project,
   getRevision: () => contentRevision+':'+revision+':'+cameraRevision,
+  serialize: serializeProject,
   save: async (data) => {
     if (window.desktop?.autosave) return window.desktop.autosave(data);
     localStorage.setItem('ofmp.recovery', data);

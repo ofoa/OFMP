@@ -3,6 +3,24 @@
   "version": 2,
   "name": "暗黑样式",
   "styles": {
+    "relation_part": {
+      "color": "#778899",
+      "label": {
+        "color": "#4b504e",
+        "haloColor": "rgba(255,255,255,0.9)",
+        "haloPx": 1
+      },
+      "roadRef": {
+        "enabled": false
+      },
+      "lineFamily": "plain",
+      "widthUnits": "m",
+      "roadWidthPreset": "metric",
+      "widthM": 1,
+      "pattern": "solid",
+      "casingPattern": "none",
+      "dashUnits": "px"
+    },
     "svg_path": {
       "color": "#778899",
       "label": {
@@ -2984,10 +3002,7 @@
         "weight": 400,
         "fontStyle": "normal"
       },
-      "areaStrokeWidthPx": 3,
-      "edgeColor": "#4f4f4f",
-      "areaStrokeMinAreaPx": 75,
-      "areaStrokeOpacity": 0.329
+      "areaStrokeMinAreaPx": 75
     },
     "marketplace": {
       "color": "#33332d",
@@ -7698,6 +7713,17 @@
       "plaza": 15
     },
     "styleRanges": {
+      "prison": [
+        {
+          "minZoom": 10,
+          "maxZoom": 24,
+          "style": {
+            "areaStrokeWidthPx": 3,
+            "edgeColor": "#4f4f4f",
+            "areaStrokeOpacity": 0.329
+          }
+        }
+      ],
       "label_country": [
         {
           "minZoom": 4,
@@ -12803,6 +12829,11 @@
     "pointTextStyleVersion": 1
   },
   "policies": {
+    "relation_part": {
+      "allowColor": true,
+      "allowWidth": true,
+      "allowVisibility": true
+    },
     "svg_path": {
       "allowColor": true,
       "allowWidth": true,

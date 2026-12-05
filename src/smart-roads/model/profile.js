@@ -6,6 +6,12 @@ import { crossSection } from '../geometry/cross-section.js';
 import { smartMemberPart } from './smart-member.js';
 import { reflowSmartRoadMembers } from './member-reflow.js';
 import { connectSmartRoadCrossings } from './smart-topology.js';
+import { osmTagObject, replaceOsmTags, read, readView, write } from '../../editor/entities/tag-keys.js';
+import { resolveField } from '../../editor/model/properties.js';
+
+const DRIVING_SIDE = { kind: 'tag', key: 'driving_side' };
+const onewayField = (feature) =>
+  resolveField(feature.category, 'oneway') || { kind: 'tag', key: 'oneway', defaultValue: 'no' };
 
 const drawingProfiles = new WeakMap();
 export function drawingProfilePreview(project, id) {
@@ -96,12 +102,13 @@ export function toggleSmartRoad(project, target, enabled, context = null, crossi
 export function roadProfile(feature, width = 14) {
   const saved = feature.extensions?.smartRoad;
   const lane = Math.max(1, width / 2);
+  const oneway = read(feature, onewayField(feature));
   const defaults = {
     version: 1,
     enabled: true,
-    mode: ['yes', '-1'].includes(feature.properties?.oneway) ? 'oneway' : 'undivided',
-    onewayDirection: feature.properties?.oneway === '-1' ? '-1' : 'yes',
-    forwardWidth: ['yes', '-1'].includes(feature.properties?.oneway) ? width : lane,
+    mode: ['yes', '-1'].includes(oneway) ? 'oneway' : 'undivided',
+    onewayDirection: oneway === '-1' ? '-1' : 'yes',
+    forwardWidth: ['yes', '-1'].includes(oneway) ? width : lane,
     backwardWidth: lane,
     medianWidth: 1,
     sideLeft: false,
@@ -215,7 +222,7 @@ export function applyRoadProfile(project, feature, profile, context = null) {
     delete feature.extensions.smartRoadPartOverrides;
     feature.extensions.ordinaryRoad = true;
     feature.style.widthM = profile.forwardWidth;
-    feature.properties.oneway = profile.mode === 'oneway' ? profile.onewayDirection : 'no';
+    write(feature, onewayField(feature), profile.mode === 'oneway' ? profile.onewayDirection : 'no');
     rememberProfile(project, {
       category: feature.category,
       extensions: {
@@ -257,7 +264,7 @@ export function applyRoadProfile(project, feature, profile, context = null) {
   feature.extensions.smartRoad = structuredClone(profile);
   if (profile.enabled) {
     feature.style.widthM = profile.forwardWidth + (profile.mode === 'oneway' ? 0 : profile.backwardWidth);
-    feature.properties.oneway = profile.mode === 'oneway' ? profile.onewayDirection : 'no';
+    write(feature, onewayField(feature), profile.mode === 'oneway' ? profile.onewayDirection : 'no');
   }
   rememberProfile(project, feature);
   const bands = syncDetachedRoadParts(project, feature, context?.children);
@@ -273,14 +280,13 @@ export function syncRoadPartWidth(child, source, band) {
 }
 
 export function syncRoadPartTraffic(parent, child, source, band) {
-  const properties = { ...child.properties };
-  if (inherited(source, 'drivingSide')) properties.driving_side = parent.properties?.driving_side || '';
+  if (inherited(source, 'drivingSide'))
+    write(child, DRIVING_SIDE, read(parent, DRIVING_SIDE) || '');
   if (inherited(source, 'direction')) {
     let direction = source.splitDirection ? (source.splitDirection > 0 ? 'yes' : '-1') : band.direction;
     if (source.sourceReversed) direction = direction === 'yes' ? '-1' : direction === '-1' ? 'yes' : direction;
-    properties.oneway = direction;
+    write(child, onewayField(child), direction);
   }
-  child.properties = properties;
 }
 
 // A directly edited main/side member owns its geometry, while the parent road
@@ -312,8 +318,17 @@ export function syncDetachedRoadParts(project, feature, children = null) {
     const groundFrontage =
       band.role !== 'main' && band.id !== 'median' && roadProfile(feature).sideStructure === 'ground';
     if (inherited(source, 'category')) {
+      // Category inheritance rewrites the whole tag set. A member with a
+      // manually overridden direction must keep that author value.
+      const direction = inherited(source, 'direction')
+        ? undefined
+        : readView(child, onewayField(child));
       child.category = band.category;
-      child.tags = band.role === 'main' ? { ...feature.tags } : { ...category(band.category).osm };
+      replaceOsmTags(
+        (child.tags ??= {}),
+        band.role === 'main' ? osmTagObject(feature.tags) : { ...category(band.category).osm },
+      );
+      if (direction !== undefined) write(child, onewayField(child), direction);
     }
     syncRoadPartWidth(child, source, band);
     if (inherited(source, 'color')) {

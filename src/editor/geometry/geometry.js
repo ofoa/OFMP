@@ -1,15 +1,21 @@
 import { remapPlatformTrackNode, splitPlatformTrack } from '../model/platforms.js';
 import { nodeWindow } from './node-window.js';
-import { inheritAdministrativeRelations,isAdministrativeBoundary } from '../model/administrative-semantics.js';
+import { inheritAdministrativeRelations,isAdministrativeBoundary,remapAdministrativeBoundaryMember } from '../model/administrative-semantics.js';
 import { rings, allNodes } from './rings.js';
 import { materializeSVG } from '../import/svg-source.js';
 import { detachNode, remapNodes, splitSpans } from './bridges.js';
 import { category, uid, intersection } from '../model/model.js';
+import { read, write } from '../entities/tag-keys.js';
+
+const ONEWAY = { kind: 'tag', key: 'oneway', defaultValue: 'no' };
+const FLOW = { kind: 'properties', key: 'flow', defaultValue: 'forward' };
 import { isRoad, isRail } from '../model/catalog.js';
-import { reverseDirection } from '../model/properties.js';
+import { reverseDirection, applyPropertyView, propertyView } from '../model/properties.js';
+import { detachFeature } from '../model/detach.js';
 import { localSnapWindows, spatialIndex } from './spatial-index.js';
 import { insertSmartRoadMemberNode, reflowSmartRoadMembers, syncSmartRoadTopology } from '../../smart-roads/model/member-reflow.js';
 import { suppressSmartMember, splitSmartMember } from '../../smart-roads/model/smart-member.js';
+import { addFeatures } from '../runtime/feature-adapter.js';
 export function projectSegment(q, a, b) {
   const dx = b.x - a.x,
     dy = b.y - a.y,
@@ -268,8 +274,7 @@ export function splitLineAt(p, f, nodeId) {
   if (!['line', 'polygon'].includes(f.geometry) || i <= 0 || i >= f.nodes.length - 1)
     throw Error('请选择线路中间的节点');
   const original = structuredClone(f);
-  const other = structuredClone(f);
-  other.id = uid();
+  let other = detachFeature(f, { shape: 'runtime', id: uid() });
   other.nodes = f.nodes.slice(i);
   f.nodes = f.nodes.slice(0, i + 1);
   if(isAdministrativeBoundary(f,p)){
@@ -283,7 +288,8 @@ export function splitLineAt(p, f, nodeId) {
     f.openPath = true;
     other.openPath = true;
   }
-  p.features.push(other);
+  // Insert before the remaining edits so they land on the layered record.
+  [other] = addFeatures(p, [other]);
   splitPlatformTrack(p, f, other, nodeId);
   if (f.geometry === 'line' && !isAdministrativeBoundary(f, p)) {
     const next = detachNode(p, other, nodeId, [f, other]);
@@ -331,18 +337,22 @@ export function disconnectLineAt(p, f, nodeId) {
 }
 export function mergeLines(p, a, b) {
   if (a.geometry !== 'line' || b.geometry !== 'line') throw Error('只能合并两条线路');
-  let x = structuredClone(a),
-    y = structuredClone(b);
+  // Detached runtime copies materialize the computed property view, so
+  // editor-only values survive the merge and reorientation.
+  let x = detachFeature(a, { shape: 'runtime' }),
+    y = detachFeature(b, { shape: 'runtime' });
   const same = (u, v) => Math.hypot(p.nodes[u].x - p.nodes[v].x, p.nodes[u].y - p.nodes[v].y) < 1e-6;
   const orientForMerge = (feature) => {
     reverseDirection(feature);
     // Reorientation is an internal normalization needed to concatenate two
     // paths. Unlike the user's “reverse node order” command, it must preserve
     // the real-world travel direction while the stored node order changes.
-    if (feature.properties?.oneway === 'yes') feature.properties.oneway = '-1';
-    else if (feature.properties?.oneway === '-1') feature.properties.oneway = 'yes';
-    if (feature.properties?.flow === 'forward') feature.properties.flow = 'backward';
-    else if (feature.properties?.flow === 'backward') feature.properties.flow = 'forward';
+    const oneway = read(feature, ONEWAY);
+    if (oneway === 'yes') write(feature, ONEWAY, '-1');
+    else if (oneway === '-1') write(feature, ONEWAY, 'yes');
+    const flow = read(feature, FLOW);
+    if (flow === 'forward') write(feature, FLOW, 'backward');
+    else if (flow === 'backward') write(feature, FLOW, 'forward');
   };
   if (same(x.nodes[0], y.nodes.at(-1))) {
     orientForMerge(x);
@@ -359,13 +369,15 @@ export function mergeLines(p, a, b) {
   a.nodes = [...x.nodes, ...y.nodes.slice(1)];
   if(x.extensions?.administrativeManualEnds||y.extensions?.administrativeManualEnds)
     a.extensions={...a.extensions,administrativeManualEnds:{...(x.extensions?.administrativeManualEnds?.start?{start:true}:{}),...(y.extensions?.administrativeManualEnds?.end?{end:true}:{})}};
-  a.properties = x.properties;
+  applyPropertyView(a, propertyView(x));
   a.spans = [...(x.spans || []), ...(y.spans || [])];
   for (const f of p.features) remapNodes(f, new Map([[discarded, joint]]));
-  for (const r of p.relations) {
-    if (r.a === b.id) r.a = a.id;
-    if (r.b === b.id) r.b = a.id;
-  }
+  for (const r of p.relations)
+    if (r.type === 'crossing') {
+      if (r.a === b.id) r.a = a.id;
+      if (r.b === b.id) r.b = a.id;
+    }
+  remapAdministrativeBoundaryMember(p, b.id, a.id);
   suppressSmartMember(p, b);
   p.features = p.features.filter((f) => f !== b);
   return a;

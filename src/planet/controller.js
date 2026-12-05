@@ -30,6 +30,7 @@ import {
 import { planetDialog } from "./setup.js";
 import { importMap, placementBox, selectionBox, cropMap } from "./transfer.js";
 import { validateProject } from "../editor/model/model.js";
+import { serializeProject } from "../editor/model/layered-schema.js";
 import {
   REFERENCE_GROUP,
   referenceLayerKey,
@@ -1612,7 +1613,7 @@ export function installPlanet({
         await update(75, "保存平面项目");
         await save(
           result.name + ".ofmp",
-          JSON.stringify(roadMetricsForSave(result)),
+          serializeProject(roadMetricsForSave(result)),
           "application/json",
         );
         clearOperation();
@@ -1625,6 +1626,7 @@ export function installPlanet({
   }
   async function beginEditSession() {
     if (!placed || working || !isPlanet(getProject()) || !loadProject) return;
+    console.info('[B3] 进入局部编辑开始', { planet: getProject().id });
     working = true;
     try {
       await runProgress("进入局部编辑", async (update) => {
@@ -1760,6 +1762,10 @@ export function installPlanet({
           w: result.extent.width,
           h: result.extent.height,
         });
+        console.info('[B3] 进入局部编辑完成', {
+          planet: editSession.planet.id,
+          local: getProject().id,
+        });
         setView(
           { x: result.extent.width / 2, y: result.extent.height / 2 },
           Math.max(
@@ -1814,6 +1820,11 @@ export function installPlanet({
     )
       return;
     working = true;
+    console.info('[B3] 局部编辑保存/取消开始', {
+      local: getProject().id,
+      planet: editSession.planet?.id,
+      saveChanges,
+    });
     try {
       await runProgress(
         saveChanges ? "保存局部编辑" : "取消局部编辑",
@@ -1827,12 +1838,17 @@ export function installPlanet({
               : null;
           editSession = null;
           await restoreWorkspace(session.workspace);
+          console.info('[B3] 已恢复星球工作区', {
+            planet: getProject().id,
+            saveChanges,
+          });
           if (saveChanges) {
             await update(40, "合并区域编辑");
             const changed = edit(
               () => replacePlanetArea(getProject(), edited, session.box, old),
               "写回星球局部编辑",
             );
+            console.info('[B3] 局部编辑写回完成', { planet: getProject().id, changed });
             if (!changed) {
               await resumeEditSession(edited, null);
               return;

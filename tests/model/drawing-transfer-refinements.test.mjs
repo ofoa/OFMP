@@ -8,6 +8,8 @@ import { roadWidth } from '../../src/editor/render/road-width.js';
 import { arrowLayout, VectorTileCache } from '../../src/editor/render/tiles.js';
 import { projectSettingFields } from '../../src/editor/ui/project-settings.js';
 import { settings, simplifyTolerance } from '../../src/editor/state/settings.js';
+import { osmTagObject } from '../../src/editor/entities/tag-keys.js';
+import { propertyView, setProperty } from '../../src/editor/model/properties.js';
 import { deriveSmartProject } from '../../src/smart-roads/model/derived-project.js';
 import { detachRoadPart } from '../../src/smart-roads/model/detach-part.js';
 import { connectSmartRoadCrossings } from '../../src/smart-roads/model/smart-topology.js';
@@ -29,9 +31,9 @@ for (const category of ['water', 'building', 'custom_polygon']) {
     assert.equal(f.style.widthM, 9, 'missing source width must use destination memory');
     assert.equal(resolvedStyle(p, f, 19).widthM, 9);
     assert.equal(roadWidth(p, f, 2), 9, 'screen width must agree with the inspector');
-    assert.equal(f.properties.lanes, 1);
-    assert.equal(f.properties.maxspeed, 35);
-    assert.equal(f.properties.oneway, '-1');
+    assert.equal(propertyView(f).lanes, 1);
+    assert.equal(propertyView(f).maxspeed, 35);
+    assert.equal(propertyView(f).oneway, '-1');
     validateProject(p);
   });
 }
@@ -46,7 +48,7 @@ for (const explicit of [false, true]) {
     assert.equal(resolvedStyle(p, f).widthM, before, 'renderer must receive the same default width as the inspector');
     transferObjects(p, [f], 'trunk_link', { preserveAttributes: true });
     assert.equal(resolvedStyle(p, f).widthM, before);
-    assert.equal(f.properties.lanes, 3);
+    assert.equal(propertyView(f).lanes, 3);
   });
 }
 
@@ -66,11 +68,11 @@ test('smart-to-ordinary conversion takes the destination defaults and retains se
   transferObjects(p,[f],'trunk_link',{preserveAttributes:true});
   assert.equal(f.extensions.smartRoad,undefined);
   assert.equal(f.style.widthM,7);
-  assert.equal(f.properties.lanes,1);
-  assert.equal(f.properties.oneway,'yes');
-  assert.equal(f.properties.maxspeed,30);
+  assert.equal(propertyView(f).lanes,1);
+  assert.equal(propertyView(f).oneway,'yes');
+  assert.equal(propertyView(f).maxspeed,30);
   assert.equal(f.name,'North Road');
-  assert.equal(f.properties.ref,'A42');
+  assert.equal(propertyView(f).ref,'A42');
   assert.equal(f.level,1);
   assert.equal(f.structure,'ground');
 });
@@ -86,8 +88,8 @@ test('cross-layer paste applies ordinary defaults only to the copy, preserving t
   assert.equal(p.features.length, members.length + 2);
   assert.equal(copy.extensions.smartRoad, undefined);
   assert.equal(copy.style.widthM, 7);
-  assert.equal(copy.properties.lanes, 1);
-  assert.equal(copy.properties.ref, 'A42');
+  assert.equal(propertyView(copy).lanes, 1);
+  assert.equal(propertyView(copy).ref, 'A42');
   assert.equal(copy.name, source.name);
   validateProject(p);
 });
@@ -104,9 +106,9 @@ test('ordinary-to-smart transfer uses target properties and saves normal indepen
       : transferObjects(p, [source], 'primary', { preserveAttributes: true });
     assert.equal(smart.extensions.smartRoad.version, 2);
     assert.equal(smart.style.widthM, 20);
-    assert.equal(smart.properties.lanes, 4);
-    assert.equal(smart.properties.oneway, 'no');
-    assert.equal(smart.properties.ref, 'A42');
+    assert.equal(propertyView(smart).lanes, 4);
+    assert.equal(propertyView(smart).oneway, 'no');
+    assert.equal(propertyView(smart).ref, 'A42');
     assert.equal(smart.name, 'North Road');
     const members = p.features.filter(f => smartMemberPart(f)?.parent === smart.id);
     assert.deepEqual(members.map(f => smartMemberPart(f).band).sort(), ['backward', 'forward']);
@@ -153,22 +155,22 @@ test('checkbox conversion and drawing save the same road family and delete a mem
 test('classification tags change with the layer while descriptive properties survive', () => {
   const p=createProject(), road=addFeature(p,'primary',triangle.slice(0,2),ordinary);
   p.defaults.trunk_link={smartRoadEnabled:false};
-  road.properties.description='Keep this note';
+  setProperty(road,'description','Keep this note');
   transferObjects(p,[road],'trunk_link',{preserveAttributes:true});
-  assert.equal(road.properties.highway,'trunk_link');
-  assert.equal(road.tags.highway,'trunk_link');
-  assert.equal(road.properties.description,'Keep this note');
+  assert.equal(propertyView(road).highway,'trunk_link');
+  assert.equal(osmTagObject(road.tags).highway,'trunk_link');
+  assert.equal(propertyView(road).description,'Keep this note');
   const area=addFeature(p,'water',triangle);
   transferObjects(p,[area],'trunk_link',{preserveAttributes:true});
-  assert.equal(area.tags.natural,undefined);
-  assert.equal(area.tags.highway,'trunk_link');
+  assert.equal(osmTagObject(area.tags).natural,undefined);
+  assert.equal(osmTagObject(area.tags).highway,'trunk_link');
 });
 test('transferring a smart source updates the classification identity of its materialized mains',()=>{
   const p=createProject(),source=addFeature(p,'primary',triangle.slice(0,2)),scene=deriveSmartProject(p);
   const members=scene.features.filter(f=>f.extensions?.smartPart?.parent===source.id&&f.extensions.smartPart.role==='main').map(f=>detachRoadPart(p,scene,f));
   const childrenOf=new Map([[source.id,members.map(f=>f.id)]]),byId=new Map(p.features.map(f=>[f.id,f]));
   transferObjects(p,[source],'secondary',{preserveAttributes:true,childrenOf,lookup:id=>byId.get(id)});
-  for(const child of members){assert.equal(child.category,'secondary');assert.equal(child.tags.highway,'secondary');assert.equal(child.properties.highway,'secondary');}
+  for(const child of members){assert.equal(child.category,'secondary');assert.equal(osmTagObject(child.tags).highway,'secondary');assert.equal(propertyView(child).highway,'secondary');}
 });
 
 for (const category of ['water', 'building', 'custom_polygon']) {

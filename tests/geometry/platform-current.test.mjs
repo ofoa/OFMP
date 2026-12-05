@@ -185,7 +185,7 @@ test('a locked platform stays in place while its host rails move', () => {
   syncPlatforms(p);assert.deepEqual(f.nodes.map(id=>p.nodes[id]),before);
 });
 test('rail edit mode paints the railway geometry above buildings and below its labels', () => {
-  const p=fixture();p.features[0].properties.name='站场';
+  const p=fixture();p.features[0].name='站场';
   const building=addFeature(p,'building',[{x:200,y:-20},{x:800,y:-20},{x:800,y:20},{x:200,y:20}]);
   const markup=drawing(p,{scale:4,railwayEditing:true});
   assert.ok(markup.indexOf(`data-id="${building.id}"`)<markup.indexOf(`data-railway-lock="${p.features[0].id}"`));

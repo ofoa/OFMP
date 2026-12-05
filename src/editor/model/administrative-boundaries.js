@@ -1,14 +1,21 @@
 import {
-  ADMIN_RELATION,
   adminLevel,
   adminBoundaries,
+  administrativeBoundaryIds,
+  administrativeBoundaryIdsForPlace,
+  administrativePlaceId,
+  administrativeRelationsForPlace,
   boundaryCategory,
   isAdministrativeBoundary,
   isAdministrativePlace,
+  isAdministrativeRelation,
+  isBoundaryGeometry,
   setAdminRelation,
   inheritAdministrativeRelations,
 } from "./administrative-semantics.js";
 export * from "./administrative-semantics.js";
+import { memberId, isLegacyAdminRelation } from "./relation-model.js";
+import { detachFeature } from "./detach.js";
 import {BoundsIndex}from'../render/bounds-index.js';
 
 const EPS = 1e-6;
@@ -149,7 +156,7 @@ export function splitAdministrativeIntersections(p) {
   for (const f of lines) {
     const hits = cuts.get(f.id);
     if (!hits?.length) continue;
-    const old = structuredClone(f),
+    const old = detachFeature(f, { shape: 'runtime' }),
       stops = new Map(hits.map((h) => [h.pos.toFixed(8), h]));
     const sequence = f.nodes.map((id, i) => ({ pos: i, id }));
     for (const h of stops.values()) {
@@ -411,9 +418,9 @@ export function administrativeFaceIndex(p,place,lines=null){
   return{graph:g,spatial,placeId:place.id,featuresById:new Map(p.features.map(f=>[f.id,f]))};
 }
 function faceRelatedGraph(p,place,index){
-  const ids=p.relations.filter(r=>r.type===ADMIN_RELATION&&r.a===place.id).map(r=>r.b),key=ids.slice().sort().join('|');
+  const ids=administrativeBoundaryIdsForPlace(p,place.id),key=ids.slice().sort().join('|');
   if(index.relatedKey!==key){index.relatedKey=key;index.relatedIds=new Set(ids);
-    const members=ids.map(id=>index.featuresById.get(id)).filter(f=>f&&isAdministrativeBoundary(f,p));
+    const members=ids.map(id=>index.featuresById.get(id)).filter(f=>f&&isBoundaryGeometry(f));
     index.relatedGraph=graph(p,members);}
   return index.relatedGraph;
 }
@@ -445,12 +452,11 @@ export function toggleAdministrativeFace(p,place,face,{preview=false}={}){
 }
 
 export function administrativeProblems(p, place) {
-  const relations = p.relations.filter(
-    (r) => r.type === ADMIN_RELATION && r.a === place.id,
-  );
+  const relations = administrativeRelationsForPlace(p, place.id);
   if (!relations.length) return [];
   const members = adminBoundaries(p, place),
     issues = [];
+  const referenced = new Set(relations.flatMap((relation) => administrativeBoundaryIds(relation)));
   const issue = (code, message) =>
     issues.push({
       code,
@@ -458,7 +464,7 @@ export function administrativeProblems(p, place) {
       features: [place.id, ...members.map((f) => f.id)],
       point: p.nodes[place.nodes[0]],
     });
-  if (new Set(relations.map((r) => r.b)).size !== members.length)
+  if (referenced.size !== members.length)
     issue("admin-missing-boundary", "行政关系引用了不存在或无效的边界");
   const g = graph(p, members);
   if ([...g.adjacency.values()].some((links) => links.length !== 2))
@@ -482,15 +488,17 @@ export function administrativeLabelIndex(p) {
   for (const f of p.features)
     if (isAdministrativePlace(f, p)) places.set(f.id, f);
   for (const r of p.relations)
-    if (
-      r.type === ADMIN_RELATION &&
-      places.has(r.a) &&
-      isAdministrativeBoundary(byId.get(r.b), p)
-    ) {
-      if (!members.has(r.a)) members.set(r.a, []);
-      members.get(r.a).push(byId.get(r.b));
-      if (!byBoundary.has(r.b)) byBoundary.set(r.b, []);
-      byBoundary.get(r.b).push(places.get(r.a));
+    if (isAdministrativeRelation(r)) {
+      const placeId = administrativePlaceId(r);
+      if (!placeId || !places.has(placeId)) continue;
+      for (const boundaryId of administrativeBoundaryIds(r)) {
+        const boundary = byId.get(boundaryId);
+        if (!isBoundaryGeometry(boundary)) continue;
+        if (!members.has(placeId)) members.set(placeId, []);
+        members.get(placeId).push(boundary);
+        if (!byBoundary.has(boundaryId)) byBoundary.set(boundaryId, []);
+        byBoundary.get(boundaryId).push(places.get(placeId));
+      }
     }
   return { places, members, byBoundary, graphs };
 }
@@ -594,9 +602,14 @@ export function mergeAdministrativeDegreeTwo(p, { junctions = null } = {}) {
         right = b.i === 0 ? [...b.f.nodes] : [...b.f.nodes].reverse(),
         nodes = [...left, ...right.slice(1)],
         pair = new Set([a.f.id, b.f.id]),
-        related = p.relations.filter((r) => r.type === ADMIN_RELATION && pair.has(r.b)),
-        leftPlaces = new Set(related.filter(r => r.b === a.f.id).map(r => r.a)),
-        rightPlaces = new Set(related.filter(r => r.b === b.f.id).map(r => r.a));
+        related = p.relations.filter((r) => isAdministrativeRelation(r) &&
+          administrativeBoundaryIds(r).some((id) => pair.has(id))),
+        leftPlaces = new Set(related
+          .filter(r => administrativeBoundaryIds(r).includes(a.f.id))
+          .map(r => administrativePlaceId(r))),
+        rightPlaces = new Set(related
+          .filter(r => administrativeBoundaryIds(r).includes(b.f.id))
+          .map(r => administrativePlaceId(r)));
       // Membership applies to the whole boundary. Merging different sets would
       // either lose a community's edge or extend it over an unrelated edge.
       if (leftPlaces.size !== rightPlaces.size || [...leftPlaces].some(id => !rightPlaces.has(id))) continue;
@@ -608,7 +621,24 @@ export function mergeAdministrativeDegreeTwo(p, { junctions = null } = {}) {
       const feature = { ...parent, nodes };
       if (Object.keys(manualEnds).length || parent.extensions?.administrativeManualEnds)
         feature.extensions = { ...parent.extensions, administrativeManualEnds: manualEnds };
-      const relations = p.relations.filter(r => r.type !== ADMIN_RELATION || !pair.has(r.b) || r.b === parent.id);
+      const relations = p.relations.flatMap((relation) => {
+        if (!isAdministrativeRelation(relation)) return [relation];
+        const ids = administrativeBoundaryIds(relation);
+        if (!ids.some((id) => pair.has(id))) return [relation];
+        if (isLegacyAdminRelation(relation))
+          return relation.b === parent.id ? [relation] : [];
+        // 两条边界合并后，行政关系里对它们的引用都指向保留的那条。
+        const members = [];
+        const seen = new Set();
+        for (const member of relation.members || []) {
+          const ref = member.type === 'way' && pair.has(memberId(member)) ? parent.id : memberId(member);
+          const key = `${member.type}:${ref}:${member.role || ''}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          members.push(member.ref === ref ? member : { ...member, ref });
+        }
+        return [{ ...relation, members }];
+      });
       const position = Math.min(p.features.indexOf(a.f), p.features.indexOf(b.f));
       p.features = p.features.filter((f) => !pair.has(f.id));
       p.features.splice(position, 0, feature);

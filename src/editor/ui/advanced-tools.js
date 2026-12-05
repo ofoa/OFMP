@@ -1,5 +1,6 @@
 import { androidIcon } from './android-chrome.js';
 import { category } from '../model/model.js';
+import { serializeProject } from '../model/layered-schema.js';
 import { t } from './i18n.js';
 import {historyProjectId} from '../state/history-codec.js';
 import {sameProjectState} from '../state/project-equality.js';
@@ -7,6 +8,13 @@ import { booleanPreview, xorParts, applyAreaResult, applyAreaParts, holePreview 
 import { simplifyPreview, applySimplification } from '../geometry/simplify.js';
 import { smoothPreview, applySmoothing } from '../geometry/smooth-line.js';
 import { allNodes, ringPoints, clearUnusedNodes } from '../geometry/rings.js';
+import {
+  administrativeBoundaryIds,
+  administrativePlaceId,
+  isAdministrativeRelation,
+} from '../model/administrative-semantics.js';
+import { relationTypeOf } from '../model/relation-catalog.js';
+import { memberId } from '../model/relation-model.js';
 import { materializeSVG } from '../import/svg-source.js';
 import { showForm } from './editor-ui.js';
 import { esc } from '../render/render.js';
@@ -22,6 +30,15 @@ import { createNameLibraryPanel } from './name-library-panel.js';
 const $ = (id) => document.getElementById(id),
   name = (f) => f.name || category(f.category).name;
 const operations = { union: '合并面', difference: '相减 / 裁切', intersection: '取相交区域', xor: '排除重叠区域' };
+
+/** Area results with holes become multipolygon relations; select those, not the member ways. */
+function owningMultipolygonIds(project, featureIds) {
+  const ids = new Set(featureIds);
+  return [...new Set((project?.relations || [])
+    .filter((relation) => relationTypeOf(relation) === 'multipolygon' &&
+      (relation.members || []).some((member) => member.type === 'way' && ids.has(memberId(member))))
+    .map((relation) => relation.id))];
+}
 
 function attachDeviationSlider(dialog, inputId, update, delay = 0) {
   const number = dialog.querySelector(`#${inputId}`);
@@ -108,9 +125,14 @@ export function installAdvanced(api) {
   let checkedProject = null, issueState = new Map(), focusedIssue = null;
   function issueContext(project, issue) {
     const ids = new Set(issue.features);
+    const relatedIds = (relation) => [
+      administrativePlaceId(relation),
+      ...administrativeBoundaryIds(relation),
+    ].filter(Boolean);
     const relations = issue.code.startsWith('admin-')
-      ? project.relations.filter((r) => ids.has(r.a) || ids.has(r.b)) : [];
-    for (const r of relations) { ids.add(r.a); ids.add(r.b); }
+      ? project.relations.filter((r) => isAdministrativeRelation(r) &&
+          relatedIds(r).some((id) => ids.has(id))) : [];
+    for (const r of relations) for (const id of relatedIds(r)) ids.add(id);
     const features = [...ids].map((id) => api.getFeature?.(id) ??
       project.features.find((feature) => feature.id === id)).filter(Boolean);
     const nodes = Object.fromEntries(features.flatMap(allNodes).map((id) => [id, project.nodes[id]]));
@@ -311,6 +333,7 @@ export function installAdvanced(api) {
       id = api.getProject().id,
       start = api.getRevision();
     hydrating = true;
+    console.info('[B3] hydrate 开始', { id, revision: start });
     notes = new Map();
     snapshotRows = [];
     worker?.terminate();
@@ -320,21 +343,41 @@ export function installAdvanced(api) {
     checkRevision = -1;
     try {
       const stored = await window.desktop?.loadHistory?.(id, true);
+      console.info('[B3] hydrate 读取完成', {
+        id,
+        found: !!stored,
+        assets: Object.keys(stored?.assets || {}).length,
+        past: stored?.past?.length ?? 0,
+        future: stored?.future?.length ?? 0,
+        currentLength: typeof stored?.current === 'string' ? stored.current.length : 0,
+      });
       if (own !== token || id !== api.getProject().id) return;
       if (stored) api.importAssets(stored.assets);
-      if (
-        stored &&
-        api.getRevision() === start &&
-        sameProjectState(api.restoreHistoryData(stored.current),api.getProject())
-      ) {
-        api.setHistory(stored.past, stored.future);
-        stored.past.forEach((before, i) => {
-          const meta = stored.notes?.[i];
-          if (meta) notes.set(historyKey(before), { ...meta, after: historyKey(stored.past[i + 1] || stored.current) });
+      if (stored && api.getRevision() === start) {
+        console.info('[B3] hydrate 恢复 current 开始', {
+          id,
+          assets: Object.keys(stored.assets || {}).length,
         });
+        const restoredCurrent = api.restoreHistoryData(stored.current);
+        console.info('[B3] hydrate 恢复 current 完成', { id });
+        if (sameProjectState(restoredCurrent, api.getProject())) {
+          api.setHistory(stored.past, stored.future);
+          stored.past.forEach((before, i) => {
+            const meta = stored.notes?.[i];
+            if (meta) notes.set(historyKey(before), { ...meta, after: historyKey(stored.past[i + 1] || stored.current) });
+          });
+        }
       }
       snapshotRows = (await window.desktop?.listSnapshots?.(id)) || [];
     } catch (error) {
+      console.error('[B3] hydrate 失败', {
+        id,
+        own,
+        token,
+        project: api.getProject()?.id,
+        error: error.message,
+        stack: error.stack,
+      });
       api.notify('读取历史记录失败：' + error.message);
     } finally {
       if (own === token) {
@@ -439,7 +482,7 @@ export function installAdvanced(api) {
       submit: '保存快照',
       apply: (v) => {
         const id = api.getProject().id,
-          data = JSON.stringify(api.getProject());
+          data = serializeProject(api.getProject());
         window.desktop.createSnapshot(id, v.snapshotName, data).then(
           () => {
             api.notify('快照已保存');
@@ -458,7 +501,7 @@ export function installAdvanced(api) {
       await window.desktop.createSnapshot(
         id,
         '恢复前自动备份 · ' + new Date().toLocaleString(),
-        JSON.stringify(api.getProject()),
+        serializeProject(api.getProject()),
       );
       if (id !== api.getProject().id) return;
       api.restoreSnapshot(saved.data, '恢复快照：' + record.name);
@@ -626,7 +669,9 @@ export function installAdvanced(api) {
               // remain on their original layers after the cut.
               preserveIds: v.areaOperation === 'difference' ? ids.slice(1) : [],
             });
-          api.select(copies.map((f) => f.id));
+          const relationIds = owningMultipolygonIds(p, copies.map((f) => f.id));
+          if (relationIds.length) api.selectRelations(relationIds);
+          else api.select(copies.map((f) => f.id));
         }, operations[v.areaOperation]);
         return ok;
       },
@@ -909,11 +954,15 @@ export function installAdvanced(api) {
   function controls() {
     const fs = selected();
     if (!fs.length) return;
+    const section = document.createElement('details');
+    section.className = 'property-section object-operations';
+    section.open = true;
+    section.innerHTML = '<summary>操作</summary>';
     const container = document.createElement('div');
     container.className = 'advanced-object-tools button-row';
     for (const [action, label, enabled] of [
       ['boolean', '面布尔运算', fs.length >= 2 && fs.every((f) => f.geometry === 'polygon')],
-      ['hole', '绘制孔洞', fs.length === 1 && fs[0].geometry === 'polygon'],
+      ['hole', '绘制孔洞/不相连区', fs.length === 1 && fs[0].geometry === 'polygon'],
       ['simplify', '简化节点', fs.some((f) => ['line', 'polygon'].includes(f.geometry))],
       ['smooth', '平滑线形', fs.some((f) => ['line', 'polygon'].includes(f.geometry))],
     ]) {
@@ -924,7 +973,9 @@ export function installAdvanced(api) {
       b.onclick = () => api.command(action);
       container.append(b);
     }
-    $('properties').append(container);
+    if (!container.childElementCount) return;
+    section.append(container);
+    $('properties').append(section);
   }
   return {
     toolKey,
@@ -971,7 +1022,7 @@ export function installAdvanced(api) {
         action: () => areaDialog(),
       },
       {
-        label: '绘制孔洞',
+        label: '绘制孔洞/不相连区',
         disabled: selected().length !== 1 || selected()[0]?.geometry !== 'polygon',
         action: () => api.command('hole'),
       },

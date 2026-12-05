@@ -19,3 +19,6 @@ __pycache__/
 /scripts/desktop/tmp-dom*.cjs
 /scripts/audit/debug-plaza-snapshot.mjs
 /scripts/audit/debug-scatter-completion.mjs
+
+/docs/dev/
+/.trae*/

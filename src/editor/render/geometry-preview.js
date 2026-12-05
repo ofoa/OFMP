@@ -1,5 +1,6 @@
 import { boundaryPath } from '../geometry/boundaries.js';
 import { rings } from '../geometry/rings.js';
+import { closedRingNodes, stitchChains } from '../geometry/stitch.js';
 import { esc } from './render.js';
 import { nodeWindow, viewportBounds } from '../geometry/node-window.js';
 import { labelMetrics } from '../model/catalog.js';
@@ -50,6 +51,43 @@ export function selectionMarkup(p, f, nodes, scale, view = null, labelZoom = Mat
     })
     .join('');
 }
+/**
+ * Selection outline for selected multipolygon member ways. Each member is an
+ * open line, so drawing them one by one leaves butt-cap notches and a broken
+ * dash phase at every shared node. Stitch the selected chains into rings first,
+ * then draw one continuous outline and deduplicated node handles.
+ */
+export function memberWaySelectionMarkup(p, features, nodes, scale, view = null) {
+  // Member ways converted from a drawn face keep their closing edge implicit
+  // (`extensions.ring` without repeating the first node). Raw `feature.nodes`
+  // would leave that edge out of the stitched outline.
+  const chains = features.map((feature) => closedRingNodes(feature)).filter((ids) => ids.length >= 2);
+  if (!chains.length) return '';
+  const box = viewportBounds(view, 12 / scale);
+  const pathOf = (ids) =>
+    ids.map((id, index) => {
+      const q = p.nodes[id];
+      return q ? `${index ? 'L' : 'M'}${q.x},${q.y}` : '';
+    }).join('');
+  const outline = (d, closed) =>
+    `<path d="${d}${closed ? 'Z' : ''}" fill="none" stroke="#23876c" stroke-width="${2 / scale}" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="${3 / scale} ${3 / scale}"/>`;
+  const { rings: closedRings, open } = stitchChains(chains);
+  let markup = closedRings.map((ring) => outline(pathOf(ring), true)).join('') +
+    open.map((chain) => outline(pathOf(chain), false)).join('');
+  const seen = new Set();
+  for (const feature of features)
+    for (const id of feature.nodes || []) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const q = p.nodes[id];
+      if (!q) continue;
+      if (box && (q.x < box.x || q.x > box.x2 || q.y < box.y || q.y > box.y2)) continue;
+      const selected = nodes.has(id);
+      markup += `<circle data-node="${esc(id)}" data-ring="0" cx="${q.x}" cy="${q.y}" r="${(selected ? 3 : 2) / scale}" fill="${selected ? '#277d61' : 'white'}" stroke="#277d61" stroke-width="${1.5 / scale}"/>`;
+    }
+  return markup;
+}
+
 // Imported SVG paths are displayed by their reference image. A selected source
 // path only needs a lightweight outline; creating one DOM handle per imported
 // node made large SVGs consume gigabytes and stalled pointer events.

@@ -16,7 +16,7 @@ import { appendContinuation } from '../../src/smart-roads/model/continuation.js'
 import { connectPaths } from '../../src/editor/geometry/connect-paths.js';
 import { manualIntervals } from '../../src/smart-roads/model/manual-sections.js';
 import { applyRoadProfile } from '../../src/smart-roads/model/profile.js';
-import { setProperty } from '../../src/editor/model/properties.js';
+import { propertyView, setProperty } from '../../src/editor/model/properties.js';
 import { splitLineAt } from '../../src/editor/geometry/geometry.js';
 import { reflowSmartRoadMembers } from '../../src/smart-roads/model/member-reflow.js';
 
@@ -458,7 +458,6 @@ for (const reversed of [false, true])
     setProperty(a, 'lanes', 13, p);
     setProperty(a, 'maxspeed', 60, p);
     setProperty(b, 'maxspeed', 90, p);
-    b.properties.driving_side = 'left';
     applyRoadProfile(p, b, { ...b.extensions.smartRoad, forwardWidth: 14, backwardWidth: 14, medianWidth: 8 });
     moveBack(p, mains(p, a)[0]);
     moveBack(p, mains(p, b)[0]);
@@ -472,12 +471,12 @@ for (const reversed of [false, true])
       assert.ok(member.nodes.every((id) => Math.abs(p.nodes[id].y - (300 + expected)) < 1e-5));
       const direction = part.band === 'forward' ? 'yes' : '-1';
       assert.equal(
-        member.properties.oneway,
+        propertyView(member).oneway,
         part.sourceReversed ? (direction === 'yes' ? '-1' : 'yes') : direction,
         'travel direction follows the rebound physical band',
       );
-      assert.equal(member.properties.maxspeed, 60, 'the surviving source metadata applies to all inherited intervals');
+      assert.equal(propertyView(member).maxspeed, 60, 'the surviving source metadata applies to all inherited intervals');
     }
-    const lanes = mains(p, a).map((f) => f.properties.lanes);
+    const lanes = mains(p, a).map((f) => propertyView(f).lanes);
     assert.ok(lanes.every((n) => n === 6 || n === 7));
   });

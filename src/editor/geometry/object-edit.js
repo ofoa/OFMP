@@ -2,10 +2,13 @@ import { allNodes } from './rings.js';
 import { copySmartRelationships, pasteSmartRelationships } from '../../smart-roads/model/clipboard.js';
 import { materializeSVG } from '../import/svg-source.js';
 import { uid, category, removeFeature, removeFeatures } from '../model/model.js';
-import { ensureProperties, propertyFields } from '../model/properties.js';
+import { ensureProperties, propertyFields, applyPropertyView, propertyView } from '../model/properties.js';
+import { detachFeature } from '../model/detach.js';
 import { isRail, isRoad, osmHighway, defaultLevel } from '../model/catalog.js';
 import { lockNewRailway } from '../model/railway-lock.js';
 import { remapNodes } from './bridges.js';
+import { osmTagMap, osmTagObject, read, write } from '../entities/tag-keys.js';
+import { freeTag } from '../model/field-schema.js';
 import {
   persistentSmartPart,
   smartMemberPart,
@@ -18,6 +21,14 @@ import { releaseSmartEndTargets, incomingEndTargetRoads } from '../../smart-road
 import { drawingRoadProfile, roadProfile, smartRoadAllowed } from '../../smart-roads/model/profile.js';
 import { connectSmartRoadCrossings } from '../../smart-roads/model/smart-topology.js';
 import { nextDrivingSide } from '../model/driving-side.js';
+import { addFeatures } from '../runtime/feature-adapter.js';
+import { pasteRelations, relationsForCopy } from '../relation/commands.js';
+import {
+  administrativePlaceId,
+  isAdministrativeRelation,
+  isLegacyAdministrativeRelation,
+} from '../model/administrative-semantics.js';
+import { memberId, relationMembers } from '../model/relation-model.js';
 
 const widthKeys = new Set(['widthM', 'widthPx', 'screenFloorPx', 'innerWidthRatio', 'secondaryWidthRatio']);
 
@@ -25,9 +36,10 @@ function assignCategoryIdentity(feature, target, destination) {
   const previous = category(feature.category);
   feature.category = target;
   feature.tags ??= {};
+  const map = osmTagMap(feature.tags);
   for (const [key, value] of Object.entries(previous?.osm || {}))
-    if (!Object.hasOwn(destination.osm || {}, key) && feature.tags[key] === value) delete feature.tags[key];
-  Object.assign(feature.tags, destination.osm || {});
+    if (!Object.hasOwn(destination.osm || {}, key) && map.get(key) === value) map.delete(key);
+  for (const [key, value] of Object.entries(destination.osm || {})) map.set(key, value);
 }
 
 // A locked attribute is dormant, not deleted. Rendering filters it through
@@ -226,22 +238,65 @@ export function transformObjects(p, ids, { center, scaleX = 1, scaleY = 1, rotat
   for (const relation of work.relations) Object.assign(relation.anchor, apply(relation.anchor));
   return work;
 }
-export function copyObjects(p, ids) {
-  const selected = moveGroup(p, ids),
+const isMultipolygon = (relation) =>
+  relation?.type === 'multipolygon' || read(relation, freeTag('type')) === 'multipolygon';
+
+// Clipboard records are detached and file-shaped. Live handles use the runtime
+// shape so the computed view survives the copy; plain records keep their
+// authored values only.
+const clipboardFeature = (feature) =>
+  detachFeature(feature, { shape: feature?.__ref ? 'runtime' : 'authored' });
+const clipboardRelation = (relation) => {
+  const copy = structuredClone(relation);
+  if (copy.tags) copy.tags = osmTagObject(copy.tags);
+  return copy;
+};
+
+export function copyObjects(p, ids, { relationIds = [] } = {}) {
+  const requested = new Set(ids || []);
+  const explicitRelations = new Set(relationIds);
+  const candidates = (p.relations || []).filter((relation) =>
+    isMultipolygon(relation) &&
+    (explicitRelations.has(relation.id) ||
+      relationMembers(p, relation).some((member) =>
+        member.type === 'way' && requested.has(memberId(member)))));
+  // When copying an outer directly, prefer the holed relation it belongs to
+  // over unrelated parent/overlay relations that also reference the same way.
+  const holed = explicitRelations.size ? [] : candidates.filter((relation) =>
+    relationMembers(p, relation).some((member) => member.type === 'way' && member.role === 'inner'));
+  const compositeRelations = explicitRelations.size
+    ? candidates.filter((relation) => explicitRelations.has(relation.id))
+    : holed.length ? holed : candidates;
+  const compositeMemberIds = new Set();
+  for (const relation of compositeRelations)
+    for (const member of relationMembers(p, relation))
+      if (member.type === 'way') compositeMemberIds.add(memberId(member));
+  const selected = moveGroup(p, [...new Set([...requested, ...compositeMemberIds])]),
     members = [...selected];
   const features = p.features
     .filter((f) => selected.has(f.id))
-    .map((f) => ({ ...structuredClone(f), style: { ...p.styles[f.category], ...f.style } }));
+    .map((f) => ({ ...clipboardFeature(f), style: { ...p.styles[f.category], ...f.style } }));
   if (!features.length) throw Error('请先选择对象');
+  if (compositeRelations.length)
+    for (const feature of features)
+      if (compositeMemberIds.has(feature.id)) {
+        // New composite members must not keep the copied member's parent
+        // assembly/relation identity. The copied relation is their only parent.
+        delete feature.extensions?.smartPart;
+        delete feature.extensions?.detachedFrom;
+      }
   const nodes = Object.fromEntries([...new Set(features.flatMap(allNodes))].map((id) => [id, { ...p.nodes[id] }]));
   return {
     format: 'ofmp-object-clipboard',
     version: 1,
-    selection: [...ids],
+    selection: compositeRelations.length ? [...members] : [...(ids || [])],
+    preserveLayers: compositeRelations.length > 0,
     ...copySmartRelationships(p, members),
     features,
     nodes,
-    relations: structuredClone(p.relations.filter((r) => selected.has(r.a) && selected.has(r.b))),
+    relations: compositeRelations.length
+      ? compositeRelations.map(clipboardRelation)
+      : relationsForCopy(p, members).map(clipboardRelation),
     lineOverlaps: structuredClone(
       (p.extensions.lineOverlaps || []).filter((r) => selected.has(r.above) && selected.has(r.below)),
     ),
@@ -272,6 +327,9 @@ export function pasteObjects(p, clip, offset, { target = null } = {}) {
     features.set(f.id, next);
     f.id = next;
     delete f.extensions?.svgSource;
+    // 粘贴是新建对象：不能复用服务器的 OSM id，否则导出会出现重复 id。
+    f.oid = null;
+    f.osm = null;
     remapNodes(f, nodes);
     if (f.extensions?.smartRoad?.nodeLinks) {
       const links = new Map();
@@ -312,8 +370,10 @@ export function pasteObjects(p, clip, offset, { target = null } = {}) {
     if (!bindings.length) delete f.extensions?.detachedFrom;
   }
   for (const feature of copies) lockNewRailway(p, feature);
-  p.features.push(...copies);
-  for(const f of copies){
+  // Insert first, then keep mutating the live handles: in the layered runtime
+  // the plain copies are only templates and no longer see the stored record.
+  const inserted = addFeatures(p, copies);
+  for(const f of inserted){
     for(const target of Object.values(f.extensions?.smartEndTargets||{}))if(features.has(target.targetId)){
       target.targetId=features.get(target.targetId);
       for(const q of target.path||[]){q.x+=offset.x;q.y+=offset.y;}
@@ -326,22 +386,16 @@ export function pasteObjects(p, clip, offset, { target = null } = {}) {
     if (features.has(r.above) && features.has(r.below))
       p.extensions.lineOverlaps.push({ ...r, above: features.get(r.above), below: features.get(r.below) });
   }
-  for (const r of structuredClone(clip.relations || []))
-    p.relations.push({
-      ...r,
-      id: uid(),
-      a: features.get(r.a),
-      b: features.get(r.b),
-      ...(r.anchor ? {anchor: { x: r.anchor.x + offset.x, y: r.anchor.y + offset.y }} : {}),
-    });
-  if (target === null) return copies;
+  pasteRelations(p, clip.relations, { featureIds: features, nodeIds: nodes, offset });
+  if (clip.preserveLayers) return inserted;
+  if (target === null) return inserted;
   const explicit = Array.isArray(clip.selection)
     ? new Set(clip.selection.map((id) => features.get(id)))
-    : new Set(copies.map((f) => f.id));
+    : new Set(inserted.map((f) => f.id));
   const sources = new Set(
-    copies.filter((f) => explicit.has(f.id) && f.extensions?.smartRoad?.enabled).map((f) => f.id),
+    inserted.filter((f) => explicit.has(f.id) && f.extensions?.smartRoad?.enabled).map((f) => f.id),
   );
-  const selectedCopies = copies.filter(
+  const selectedCopies = inserted.filter(
     (f) => explicit.has(f.id) && !smartMemberParts(f).some((part) => sources.has(part.parent)),
   );
   return transferObjects(p, selectedCopies, target, {
@@ -413,7 +467,23 @@ export function transferObjects(
   }
   const selectedIds = new Set(objects.map((f) => f.id));
   if (c.geometry !== 'line')
-    p.relations = p.relations.filter((r) => !selectedIds.has(r.a) && !selectedIds.has(r.b));
+    p.relations = p.relations.flatMap((relation) => {
+      if (isAdministrativeRelation(relation)) {
+        if (isLegacyAdministrativeRelation(relation))
+          return !selectedIds.has(relation.a) && !selectedIds.has(relation.b) ? [relation] : [];
+        if (selectedIds.has(administrativePlaceId(relation))) return [];
+        if (!Array.isArray(relation.members)) return [relation];
+        const members = relation.members.filter((member) =>
+          !(member.type === 'way' && selectedIds.has(memberId(member))));
+        if (!members.some((member) => member.type === 'way')) return [];
+        return members.length === relation.members.length ? [relation] : [{ ...relation, members }];
+      }
+      // 普通关系的 way 成员被移出线类后不再成立。
+      if (!Array.isArray(relation.members) || !relation.members.length) return [relation];
+      const members = relation.members.filter((member) =>
+        !(member.type === 'way' && selectedIds.has(memberId(member))));
+      return members.length === relation.members.length ? [relation] : [{ ...relation, members }];
+    });
   for (const child of objects) {
     const part = persistentSmartPart(child);
     if (part?.role === 'main' && selectedIds.has(part.parent))
@@ -435,7 +505,7 @@ export function transferObjects(
   const promoted = [];
   for (const f of objects) {
     const wasRailway = f.geometry === 'line' && isRail(f.category);
-    const priorProperties = structuredClone(f.properties || {}),
+    const priorProperties = structuredClone(propertyView(f)),
       priorLevel = f.level,
       priorStructure = f.structure,
       wasClosedArea = f.geometry === 'polygon' && !f.openPath,
@@ -466,7 +536,11 @@ export function transferObjects(
         .map(({ key, defaultValue }) => [key, defaultValue]));
       const side = nextDrivingSide(p);
       if (side) defaults.driving_side = side;
-      f.properties = { ...priorProperties, ...defaults, ...structuredClone(rememberedTarget.properties || {}) };
+      applyPropertyView(f, {
+        ...priorProperties,
+        ...defaults,
+        ...structuredClone(rememberedTarget.properties || {}),
+      });
       f.structure = rememberedTarget.structure ?? 'ground';
       for (const key of ['display', 'label', 'styleRanges']) {
         delete f[key];
@@ -475,7 +549,10 @@ export function transferObjects(
       }
       if (!rememberedTarget.explicitCaps) f.style.startCap = f.style.endCap = 'round';
     } else if (preserveAttributes) {
-      f.properties = { ...structuredClone(rememberedTarget.properties || {}), ...priorProperties };
+      applyPropertyView(f, {
+        ...structuredClone(rememberedTarget.properties || {}),
+        ...priorProperties,
+      });
       f.structure = priorStructure;
     }
     if (c.geometry !== 'line') {
@@ -504,13 +581,13 @@ export function transferObjects(
       delete f.extensions.ordinaryRoad;
       f.extensions.smartRoad = profile;
       f.style.widthM = profile.forwardWidth + profile.backwardWidth;
-      f.properties.oneway = 'no';
+      write(f, { kind: 'tag', key: 'oneway', defaultValue: 'no' }, 'no');
       promoted.push(f);
     } else if (!convertSmartRoad && !preserveAttributes && targetMode === true && rememberedTarget.smartRoad) {
       f.extensions ??= {};
       f.extensions.smartRoad = structuredClone(p.defaults[target].smartRoad);
     }
-    if (isRoad(target)) f.properties.highway = osmHighway(target);
+    if (isRoad(target)) write(f, { kind: 'tag', key: 'highway' }, osmHighway(target));
     ensureProperties(f);
     if (modeChanged) initializeObjectPaint(p, [f]);
     for (const member of mainMembers.get(f.id) || []) {
@@ -520,7 +597,7 @@ export function transferObjects(
         for (const key of ['color', 'edgeColor', 'innerColor', 'sleeperColor', 'secondaryColor'])
           delete member.style[key];
       } else if (!convertedIds.has(member.id)) member.style.color = f.style.color;
-      if (isRoad(target)) member.properties = { ...member.properties, highway: osmHighway(target) };
+      if (isRoad(target)) write(member, { kind: 'tag', key: 'highway' }, osmHighway(target));
       ensureProperties(member);
     }
   }

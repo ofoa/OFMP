@@ -7,6 +7,7 @@ import { isRoad, isRail } from '../model/catalog.js';
 import { engineeringBisectorSnap, isCircularGuide, guidePoint,
   arcSweep, angleOnArc } from
   '../geometry/engineering-alignment.js';
+import { read } from '../entities/tag-keys.js';
 import { solveEngineeringConnectors, guidePose, guideParameter,
   guideContains, extendGuideToContact, compareEngineeringCandidates } from
   '../geometry/engineering-connector.js';
@@ -916,7 +917,7 @@ export function installEngineeringTool({
       created = drawLine
         ? drawLine(points, selectedCategory)
         : addFeature(getProject(), selectedCategory, points);
-      if (trafficOriented && isRoad(selectedCategory) && created.properties?.oneway === '-1')
+      if (trafficOriented && isRoad(selectedCategory) && read(created, { kind: 'tag', key: 'oneway', defaultValue: 'no' }) === '-1')
         created.nodes.reverse();
       attachEngineeringGeneratedEndpoints(getProject(), created, guides,
         route.guideIds || selectionOrder, scope, outputWidth, getFeatureById, nearbyPaths);

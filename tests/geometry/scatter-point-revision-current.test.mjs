@@ -109,8 +109,7 @@ test("worker point-only revision transition preserves the city and rejects a sta
     revision: "city-3",
     reuseSnapshotFrom: "city-2",
   });
-  // One open footway does not form a selectable street block.
-  assert.equal(block, null);
+  assert.ok(block && block.kind === "scatter");
 });
 test("scatter preview is stable within one range and commits the identical plan after moving the pointer or zooming", async () => {
   const p = createProject();

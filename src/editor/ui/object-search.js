@@ -4,6 +4,11 @@ import { projectCategories, category } from "../model/model.js";
 import { orderedLayers } from "./layer-picker.js";
 import { matchesLayerSearch } from "./layer-search.js";
 import { groupName } from "./layer-groups.js";
+import { read } from '../entities/tag-keys.js';
+import { resolveField, freeTag } from '../model/properties.js';
+
+const fieldOf = (feature, key) =>
+  resolveField(feature.category, key) || freeTag(key);
 export function searchObjects(project, query) {
   if (!String(query).trim()) return [];
   const cats = projectCategories(project),
@@ -20,8 +25,8 @@ export function searchObjects(project, query) {
           id: f.id,
           name: [
             f.name,
-            f.tags?.name,
-            f.properties?.ref,
+            read(f, freeTag('name')),
+            read(f, fieldOf(f, 'ref')),
             category(f.category, project)?.name,
           ]
             .filter(Boolean)
@@ -94,7 +99,7 @@ export function installObjectSearch({ getProject, onSelect, onPreview }) {
         type = document.createElement("span"),
         layer = category(f.category, getProject());
       name.textContent =
-        f.name || f.tags?.name || f.properties?.ref || "未命名";
+        f.name || read(f, freeTag('name')) || read(f, fieldOf(f, 'ref')) || "未命名";
       type.textContent =
         (layer ? `${groupName(layer.group)} / ${layer.name}` : f.category) +
         (f.extensions?.smartRoad?.enabled

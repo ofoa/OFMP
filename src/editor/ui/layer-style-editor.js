@@ -4,6 +4,7 @@ import { editableStyleRanges, compactRangeAppearance, removeRetiredAppearance } 
 import { GLOBAL_WIDTH_AND_REFERENCE_FIELDS, rangeChoicesFromControls, renderRangeControls, styleOpacityLabel } from './style-range-controls.js';
 import { canvasColor } from '../model/style-theme.js';
 import { category, projectCategories } from '../model/model.js';
+import { RELATION_CATEGORIES } from '../model/relation-catalog.js';
 import { isCustomObjectCategory } from '../model/project-catalog.js';
 import { baseMinimumZoom } from '../state/settings.js';
 import { validateStyleBundle, STYLE_FORMAT, STYLE_VERSION } from '../model/style-io.js';
@@ -98,8 +99,9 @@ export function layerStyleDialog(project, id, apply, options = {}) {
   if (objectMode && !isCustomObjectCategory(objectFeature.category)) return;
   const targetId = objectMode ? objectFeature.category : id;
   const textMode = isTextCategory(targetId);
-  const c = category(targetId, project),
-    style = compactStructureStyles(
+  const c = category(targetId, project) || RELATION_CATEGORIES.find((item) => item.id === targetId);
+  if (!c) return;
+  const style = compactStructureStyles(
       structuredClone(objectMode ? objectFeature.style || {} : project.styles?.[targetId] || {}),
       objectMode ? objectFeature.styleRanges || [] : project.extensions?.display?.styleRanges?.[targetId] || [],
     );
@@ -355,9 +357,6 @@ export function layerStyleDialog(project, id, apply, options = {}) {
     number('labelOffsetPx','垂直偏移 / px',label.offsetPx??'', ['label','offsetPx'],{min:-1000}),
     ...(c.geometry === 'point' ? [number('labelDy','图标下方垂直偏移 / px',label.dy??'', ['label','dy'],{min:-1000})] : []),
     number('labelAngle','文字角度',label.angle??'', ['label','angle'],{min:-360,max:360}),
-    ...(line ? [bind('boundaryNames', '关联地名分列边界两侧', label.boundaryNames === true, ['label', 'boundaryNames'], {
-      type: 'checkbox',
-    })] : []),
     ...(c.geometry !== 'point' ? [number('labelAreaMinPx','显示文字的最小面积 / px²',label.areaMinPx??0,['label','areaMinPx'])] : []),
     number('labelRepeatDistancePx','同名文字最小间距 / px',label.repeatDistancePx??'', ['label','repeatDistancePx']),
     number('labelMinZoom', '文字开始显示级别', label.minZoom ?? '', ['label', 'minZoom'], { max: 24, step: 0.5 }),
@@ -1016,8 +1015,6 @@ export function layerStyleDialog(project, id, apply, options = {}) {
         if (c.geometry === 'point' && key === 'paintClass') return false;
         if (!objectMode && ['startCap', 'endCap'].includes(key)) return false;
         if (['arrowColor', 'arrowSpacingPx'].includes(key)) return input('lineFamily')?.value === 'road';
-        if (line && path === 'label.areaMinPx')
-          return effectiveRangeStyle.label?.boundaryNames ?? input('boundaryNames').checked;
         return path !== 'label.priority' || !input('allowLabelPriority')?.checked;
       };
       row.dataset.dimensionCount = String(choices.filter(([key]) => canEdit(key)).length);
@@ -1086,15 +1083,6 @@ export function layerStyleDialog(project, id, apply, options = {}) {
       /* The form reports invalid JSON on apply. */
     }
   };
-  const boundaryNames = input('boundaryNames');
-  const showBoundaryArea = () => {
-    if (boundaryNames) input('labelAreaMinPx').closest('label').hidden = !boundaryNames.checked && !boundaryNames.dataset.categoryMixed;
-  };
-  showBoundaryArea();
-  boundaryNames?.addEventListener('change', () => {
-    showBoundaryArea();
-    render();
-  });
   input('lineFamily')?.addEventListener('change', render);
   const priorityPermission = input('allowLabelPriority');
   if (priorityPermission) {

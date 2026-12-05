@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { createProject, addFeature, validateProject } from '../../src/editor/model/model.js';
 import { drivingSide, rememberDrivingSide } from '../../src/editor/model/driving-side.js';
-import { setProperty } from '../../src/editor/model/properties.js';
+import { propertyView, setProperty } from '../../src/editor/model/properties.js';
 import { changeRoadDrivingSide as switchSide, changeGlobalDrivingSide as switchGlobal } from '../../src/smart-roads/model/driving-side.js';
 import { deriveSmartProject } from '../../src/smart-roads/model/derived-project.js';
 import { detachRoadPart, markDetachedPartOverride } from '../../src/smart-roads/model/detach-part.js';
@@ -21,7 +21,7 @@ globalThis.crypto ??= webcrypto;
 
 const flip=value=>value==='yes'?'-1':value==='-1'?'yes':value;
 const points=(p,f)=>f.nodes.map(id=>({id,...p.nodes[id]}));
-const snapshot=(p,members)=>members.map(f=>({id:f.id,nodes:points(p,f),oneway:f.properties.oneway}));
+const snapshot=(p,members)=>members.map(f=>({id:f.id,nodes:points(p,f),oneway:propertyView(f).oneway}));
 function fixture(side='right',materialized=true,asymmetric=false){
   const p=createProject();p.extensions.display.drivingSide=side;
   const f=addFeature(p,'primary',[{x:0,y:0},{x:300,y:0},{x:600,y:0}]);
@@ -46,7 +46,7 @@ for(const side of ['left','right'])for(const asymmetric of [false,true])test(`ge
 for(const side of ['left','right'])for(const asymmetric of [false,true])test(`smart materialized traffic side changes flow but preserves physical identity ${side} asymmetric=${asymmetric}`,()=>{
   const{p,f,members}=fixture(side,true,asymmetric),edited=members[0];p.nodes[edited.nodes[1]].y+=20;
   const before=snapshot(p,members);switchSide(p,f,side==='left'?'right':'left');
-  for(const old of before){const child=members.find(c=>c.id===old.id);assert.deepEqual(points(p,child),old.nodes);assert.equal(child.properties.oneway,flip(old.oneway));}
+  for(const old of before){const child=members.find(c=>c.id===old.id);assert.deepEqual(points(p,child),old.nodes);assert.equal(propertyView(child).oneway,flip(old.oneway));}
   const rendered=deriveSmartProject(p).features.filter(c=>c.extensions?.smartPart?.parent===f.id&&c.geometry==='line');
   assert.equal(rendered.length,members.length,'no coincident generated sibling');
   switchSide(p,f,side);assert.deepEqual(snapshot(p,members),before,'round trip has no history of geometric edits');
@@ -55,17 +55,17 @@ for(const side of ['left','right'])test(`global ${side} affects inherited member
   const{p,f,members}=fixture(side==='left'?'right':'left'),before=snapshot(p,members);
   const explicit=addFeature(p,'secondary',[{x:0,y:200},{x:600,y:200}],{properties:{driving_side:drivingSide(p)}}),oldBands=crossSection(p,explicit,20);
   const ordinary=addFeature(p,'street',[{x:0,y:300},{x:600,y:300}],{properties:{oneway:'yes'}});
-  switchGlobal(p,side);for(let i=0;i<members.length;i++)assert.equal(members[i].properties.oneway,flip(before[i].oneway));
-  assert.deepEqual(crossSection(p,explicit,20),oldBands);assert.equal(ordinary.properties.oneway,'yes');assert.equal(drivingSide(p,f),side);
+  switchGlobal(p,side);for(let i=0;i<members.length;i++)assert.equal(propertyView(members[i]).oneway,flip(before[i].oneway));
+  assert.deepEqual(crossSection(p,explicit,20),oldBands);assert.equal(propertyView(ordinary).oneway,'yes');assert.equal(drivingSide(p,f),side);
 });
 test('reversed member direction remains relative to its own node order when parent changes traffic side',()=>{
   const{p,f,members}=fixture();const child=members[0];child.nodes.reverse();reverseSmartMember(child);syncDetachedRoadParts(p,f);const before=snapshot(p,[child])[0];
-  switchSide(p,f,'left');assert.equal(child.properties.oneway,flip(before.oneway));assert.deepEqual(points(p,child),before.nodes);
-  applyRoadProfile(p,f,{...roadProfile(f),medianWidth:4});assert.equal(child.properties.oneway,flip(before.oneway));
+  switchSide(p,f,'left');assert.equal(propertyView(child).oneway,flip(before.oneway));assert.deepEqual(points(p,child),before.nodes);
+  applyRoadProfile(p,f,{...roadProfile(f),medianWidth:4});assert.equal(propertyView(child).oneway,flip(before.oneway));
 });
 test('manual direction override survives a traffic-side change and subsequent profile edits',()=>{
-  const{p,f,members}=fixture(),child=members[0];child.properties.oneway='-1';markDetachedPartOverride(child,'direction');
-  switchSide(p,f,'left');applyRoadProfile(p,f,{...roadProfile(f),medianWidth:4});assert.equal(child.properties.oneway,'-1');
+  const{p,f,members}=fixture(),child=members[0];setProperty(child,'oneway','-1');markDetachedPartOverride(child,'direction');
+  switchSide(p,f,'left');applyRoadProfile(p,f,{...roadProfile(f),medianWidth:4});assert.equal(propertyView(child).oneway,'-1');
 });
 test('deleted bands and range overrides stay on the same physical side after changing traffic side',()=>{
   const{p,f}=fixture('right',false);f.extensions.detachedBands=['forward'];
@@ -81,15 +81,15 @@ test('traffic side, manual geometry and continuation survive file round trip',()
   for(const old of before)for(const q of old.nodes)assert.deepEqual(p.nodes[q.id],{x:q.x,y:q.y});
   const restored=validateProject(JSON.parse(JSON.stringify(p))),parent=restored.features.find(g=>g.id===f.id);
   assert.equal(drivingSide(restored,parent),'left');
-  for(const old of before){const child=restored.features.find(g=>g.id===old.id);assert.equal(child.properties.oneway,old.oneway);assert.ok(child.nodes.length>old.nodes.length);}
+  for(const old of before){const child=restored.features.find(g=>g.id===old.id);assert.equal(propertyView(child).oneway,old.oneway);assert.ok(child.nodes.length>old.nodes.length);}
 });
 test('opening a legacy file whose traffic side changed without updating its members repairs flow without moving nodes',()=>{
   const{p,f,members}=fixture();p.nodes[members[0].nodes[1]].y+=25;const before=snapshot(p,members);
-  f.properties.driving_side='left'; // State saved by the old broken property handler.
+  setProperty(f,'driving_side','left'); // State saved by the old broken property handler.
   const restored=validateProject(JSON.parse(JSON.stringify(p)));
-  for(const old of before){const child=restored.features.find(g=>g.id===old.id);assert.equal(child.properties.oneway,flip(old.oneway));assert.deepEqual(points(restored,child),old.nodes);}
+  for(const old of before){const child=restored.features.find(g=>g.id===old.id);assert.equal(propertyView(child).oneway,flip(old.oneway));assert.deepEqual(points(restored,child),old.nodes);}
   const parent=restored.features.find(g=>g.id===f.id);switchSide(restored,parent,'right');
-  for(const old of before)assert.equal(restored.features.find(g=>g.id===old.id).properties.oneway,old.oneway);
+  for(const old of before)assert.equal(propertyView(restored.features.find(g=>g.id===old.id)).oneway,old.oneway);
 });
 for(const side of ['left','right'])test(`ordinary channelization inherits global ${side} and respects per-object override`,()=>{
   const p=createProject();p.extensions.display.drivingSide=side;
@@ -101,7 +101,7 @@ for(const side of ['left','right'])test(`ordinary channelization inherits global
 for(const side of ['left','right'])test(`ordinary roundabout circulates correctly for ${side} traffic`,()=>{
   const p=createProject();p.extensions.display.drivingSide=side;
   const f=addRoundabout(p,{x:0,y:0},50,{category:'tertiary',width:8});const pts=f.nodes.map(id=>p.nodes[id]);
-  const area=pts.slice(1).reduce((s,b,i)=>s+pts[i].x*b.y-b.x*pts[i].y,0)*(f.properties.oneway==='-1'?-1:1);
+  const area=pts.slice(1).reduce((s,b,i)=>s+pts[i].x*b.y-b.x*pts[i].y,0)*(propertyView(f).oneway==='-1'?-1:1);
   assert.ok(side==='left'?area>0:area<0,'screen clockwise = left hand traffic');
 });
 test('ordinary two-way arrows inherit global side and one-way arrows keep their travel direction',()=>{
@@ -109,7 +109,8 @@ test('ordinary two-way arrows inherit global side and one-way arrows keep their 
   p.extensions.display.drivingSide='right';const a=arrowLayout(p,f,2);p.extensions.display.drivingSide='left';const b=arrowLayout(p,f,2);
   assert.ok(a.length);assert.deepEqual(a.map(m=>({x:m.x,angle:m.angle})),b.map(m=>({x:m.x,angle:m.angle})));for(let i=0;i<a.length;i++)assert.ok(Math.abs(a[i].y+b[i].y-200)<1e-8);
   for(const direction of ['yes','-1']){
-    f.properties.oneway=direction;p.extensions.display.drivingSide='right';const right=arrowLayout(p,f,2);
+    // oneway 是 tag 字段，测试应通过公共写入入口模拟真实编辑；属性箭头渲染只读 tags。
+    setProperty(f,'oneway',direction);p.extensions.display.drivingSide='right';const right=arrowLayout(p,f,2);
     p.extensions.display.drivingSide='left';assert.deepEqual(arrowLayout(p,f,2),right,'handedness cannot reverse an ordinary one-way road');
   }
 });
@@ -119,7 +120,7 @@ for(const side of ['left','right'])test(`ordinary frontage paths inherit ${side}
   for(const value of [side,side==='left'?'right':'left']){
     setProperty(main,'driving_side',value);
     const made=createSideRoads(p,main,{side:'both',width:6});
-    for(const child of made){const y=p.nodes[child.nodes[0]].y;assert.equal(child.properties.oneway,(y>0)===(value==='right')?'yes':'-1');assert.equal(child.properties.driving_side,value);}
+    for(const child of made){const y=p.nodes[child.nodes[0]].y;assert.equal(propertyView(child).oneway,(y>0)===(value==='right')?'yes':'-1');assert.equal(propertyView(child).driving_side,value);}
   }
 });
 test('reapplying the same traffic side is idempotent and clearing an object override follows global',()=>{
@@ -134,5 +135,5 @@ test('changing a pasted smart family cannot alter the original family traffic or
   const copies=pasteObjects(p,copyObjects(p,[f.id,...members.map(g=>g.id)]),{x:0,y:200});
   const parent=copies.find(g=>g.extensions?.smartRoad?.enabled),children=copies.filter(g=>g.extensions?.smartPart?.parent===parent.id),copyBefore=snapshot(p,children);
   switchSide(p,parent,'right');assert.deepEqual(snapshot(p,members),before);
-  for(const old of copyBefore){const child=children.find(c=>c.id===old.id);assert.equal(child.properties.oneway,flip(old.oneway));assert.deepEqual(points(p,child),old.nodes);}
+  for(const old of copyBefore){const child=children.find(c=>c.id===old.id);assert.equal(propertyView(child).oneway,flip(old.oneway));assert.deepEqual(points(p,child),old.nodes);}
 });

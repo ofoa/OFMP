@@ -10,6 +10,7 @@ export const GROUP_ORDER = [
   '设施',
   '特殊线条',
   '自定义',
+  '关系',
   '矢量对象',
 ];
 export const groupName = (group) => groupLabel(group === '标记' ? '地名' : group === '路网' ? '道路' : group === '矢量对象' ? 'SVG' : group);

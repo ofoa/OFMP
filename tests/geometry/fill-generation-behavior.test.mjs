@@ -9,7 +9,9 @@ import { buildingTarget } from '../../src/editor/fill/targets.js';
 import { polygon, close, contains, area } from '../../src/editor/fill/geometry.js';
 import { preparePack } from '../../src/building/src/ofmp-generator.mjs';
 import { addGeneratedBuilding } from '../../src/editor/fill/result.js';
+import { osmTagObject } from '../../src/editor/entities/tag-keys.js';
 import { createProject, addFeature } from '../../src/editor/model/model.js';
+import { propertyView } from '../../src/editor/model/properties.js';
 import { fillSnapshot } from '../../src/editor/fill/snapshot.js';
 globalThis.crypto ??= webcrypto;
 const box = (x, y, w, h) =>
@@ -157,15 +159,15 @@ test('committing generated buildings maps known types and retains unmapped sourc
     ),
     unknown = addGeneratedBuilding(p, box(40, 10, 12, 12), { tags: { building: 'dormitory' } }, generation);
   assert.equal(house.category, 'house');
-  assert.equal(house.tags.building, 'house');
-  assert.equal(house.properties['building:levels'], '3');
-  assert.equal(house.tags['roof:shape'], 'gabled');
+  assert.equal(osmTagObject(house.tags).building, 'house');
+  assert.equal(propertyView(house)['building:levels'], '3');
+  assert.equal(osmTagObject(house.tags)['roof:shape'], 'gabled');
   assert.equal(unknown.category, 'building');
-  assert.equal(unknown.tags.building, 'dormitory');
+  assert.equal(osmTagObject(unknown.tags).building, 'dormitory');
   // Building type belongs to the layer (or source tags for unmapped types),
   // never to the retired editable building property.
-  assert.ok(!Object.hasOwn(house.properties, 'building'));
-  assert.ok(!Object.hasOwn(unknown.properties, 'building'));
+  assert.ok(!Object.hasOwn(propertyView(house), 'building'));
+  assert.ok(!Object.hasOwn(propertyView(unknown), 'building'));
   const specific = addGeneratedBuilding(p, box(70, 10, 12, 12), { tags: { building: 'yes' } }, generation);
   assert.equal(specific.category, 'building');
   const known = addGeneratedBuilding(p, box(100, 10, 12, 12), { tags: { building: 'house' } }, generation);

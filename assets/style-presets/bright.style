@@ -8108,6 +8108,28 @@
         "haloPx": 1.2
       }
     },
+    "relation_part": {
+      "lineFamily": "plain",
+      "widthUnits": "m",
+      "widthM": 1,
+      "roadWidthPreset": "metric",
+      "pattern": "solid",
+      "casingPattern": "none",
+      "color": "#788ca1",
+      "label": {
+        "color": "#525f70",
+        "sizePx": 12,
+        "weight": 400,
+        "priority": 32,
+        "minZoom": 0,
+        "fontFamily": "Noto Sans CJK SC, Microsoft YaHei, Segoe UI, sans-serif",
+        "fontStyle": "normal",
+        "haloColor": "#fffefa",
+        "haloPx": 1.2,
+        "position": "line",
+        "spacingPx": 300
+      }
+    },
     "svg_path": {
       "lineFamily": "plain",
       "widthUnits": "m",
@@ -10789,6 +10811,12 @@
     }
   },
   "policies": {
+    "relation_part": {
+      "allowColor": true,
+      "allowWidth": true,
+      "allowLabelPriority": false,
+      "allowVisibility": true
+    },
     "motorway": {
       "allowColor": false,
       "allowWidth": true,

@@ -93,7 +93,7 @@ const tools = [
   ['#simplifyTool', 'simplify', '简化节点'],
   ['#smoothTool', 'smooth', '平滑线形'],
   ['#booleanTool', 'boolean', '面布尔运算'],
-  ['#holeTool', 'hole', '绘制孔洞'],
+  ['#holeTool', 'hole', '绘制孔洞/不相连区'],
   ['#reverseTool', 'reverse', '反转线方向'],
   ['#editActionsTool', 'more', '更多编辑工具'],
   ['#panTool', 'pan', '平移画面'],

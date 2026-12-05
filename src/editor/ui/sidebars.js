@@ -4,7 +4,10 @@ export function installSidebars() {
   const left = document.querySelector('.layers');
   const right = document.querySelector('.inspector');
   const mobile = document.documentElement.classList.contains('android-editor');
-  let leftWidth = mobile ? 0 : 260,
+  // The layer browser splits into a tab column and a list, so the old 260px
+  // default truncated layer names and action buttons.
+  const DEFAULT_LEFT_WIDTH = 340;
+  let leftWidth = mobile ? 0 : DEFAULT_LEFT_WIDTH,
     rightWidth = mobile ? 0 : 300,
     normalRightWidth = 300,
     planetMode = false;
@@ -63,7 +66,7 @@ export function installSidebars() {
         width:side === 'left' ? leftWidth : rightWidth};
     };
     handle.ondblclick = () => {
-      if (side === 'left') leftWidth = 260;
+      if (side === 'left') leftWidth = DEFAULT_LEFT_WIDTH;
       else normalRightWidth = rightWidth = 300;
       update();
     };
@@ -115,7 +118,7 @@ export function installSidebars() {
         update();
     },
     toggleLeft() {
-      leftWidth = leftWidth ? 0 : 260;
+      leftWidth = leftWidth ? 0 : DEFAULT_LEFT_WIDTH;
       if (mobile && leftWidth) rightWidth = 0;
       update();
     },

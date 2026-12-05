@@ -126,7 +126,11 @@ function createVersions(directory) {
     const index = await assetIndex(id),
       result = {};
     const entries = requested
-      ? [...requested].map((asset) => [asset, index[asset]]).filter(([, digest]) => digest)
+      ? [...requested].map((asset) => {
+          const digest = index[asset];
+          if (!digest) console.warn('[B3] 资产索引缺少条目', { project: id, asset });
+          return [asset, digest];
+        }).filter(([, digest]) => digest)
       : Object.entries(index);
     // Imported SVG maps may reference thousands of small source assets. Read
     // them in bounded batches instead of paying one filesystem round trip per
@@ -220,6 +224,27 @@ function createVersions(directory) {
         for (const digest of state.past) past.push(lazy ? ref(digest) : await readState(id, digest));
         for (const digest of state.future) future.push(lazy ? ref(digest) : await readState(id, digest));
         const current = await readState(id, state.current);
+        const wanted = lazy ? referencedAssets(current) : null;
+        const assets = await loadAssets(id, wanted);
+        // A snapshot that references an asset owned by another project can
+        // never be expanded here. Starting from an empty history is safer than
+        // failing every read; the .ofmp document itself is untouched.
+        const missing = [...referencedAssets(current)].filter(
+          (asset) => !Object.hasOwn(assets, asset),
+        );
+        if (missing.length) {
+          console.warn('[B3] 历史当前状态缺少资产，已从空历史开始', {
+            project: id,
+            missing: missing.slice(0, 20),
+            count: missing.length,
+          });
+          return null;
+        }
+        if (lazy) console.info('[B3] loadHistory', {
+          project: id,
+          referencedAssets: wanted.size,
+          loadedAssets: Object.keys(assets).length,
+        });
         return {
           current,
           past,
@@ -228,7 +253,7 @@ function createVersions(directory) {
           // Lazy history references are cheap only if their large SVG assets
           // are lazy as well. Loading the complete accumulated asset index
           // made a 26 MB project decompress several gigabytes on every open.
-          assets: await loadAssets(id, lazy ? referencedAssets(current) : null),
+          assets,
         };
       });
     },
@@ -238,9 +263,17 @@ function createVersions(directory) {
       // large asset write made Ctrl+Z appear unresponsive for seconds.
       id = safeId(id);
       const data = await readState(id, safeHash(state?.__ofmp_history));
-      const missing = referencedAssets(data);
+      const referenced = referencedAssets(data);
+      const missing = new Set(referenced);
       for (const asset of knownAssets) missing.delete(asset);
-      return { data, assets: await loadAssets(id, missing) };
+      const assets = await loadAssets(id, missing);
+      console.info('[B3] readHistoryState', {
+        project: id,
+        referencedAssets: referenced.size,
+        missingAssets: missing.size,
+        loadedAssets: Object.keys(assets).length,
+      });
+      return { data, assets };
     },
     recoverLatest: () =>
       serial(async () => {

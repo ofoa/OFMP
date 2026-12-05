@@ -13,6 +13,7 @@ import {
 } from '../../src/editor/geometry/alignment/alignment.js';
 import { RAILWAY_PRESETS, railwayPreset } from '../../src/editor/geometry/alignment/presets.js';
 import { createProject, addFeature, validateProject } from '../../src/editor/model/model.js';
+import { propertyView } from '../../src/editor/model/properties.js';
 import {
   railwaySelection,
   railwaySource,
@@ -561,7 +562,7 @@ test('application remembers the original sketch and preserves source attributes 
   assert.equal(f.nodes[0], branch.nodes[0]);
   assert.equal(f.nodes.at(-1), before.nodes.at(-1));
   assert.equal(f.name, '测试线');
-  assert.equal(f.properties.electrified, 'yes');
+  assert.equal(propertyView(f).electrified, 'yes');
   assert.deepEqual(railwaySource(p, f), job.points);
   const second = fitRailway(railwaySource(p, f), result.options);
   assert.deepEqual(second.points, result.points, 'reopening and applying the same fit cannot drift');

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { webcrypto } from 'node:crypto';
 import { addFeature, createProject } from "../../src/editor/model/model.js";
+import { propertyView } from "../../src/editor/model/properties.js";
 import { displayCarriageways } from "../../src/smart-roads/model/display-carriageways.js";
 import { deriveSmartProject } from "../../src/smart-roads/model/derived-project.js";
 import { crossingLocations } from "../../src/editor/model/crossing-location.js";
@@ -291,7 +292,7 @@ test('same-grade bridge paths retain direction and share one automatic edge plan
     (feature) => feature.extensions?.smartPart?.parent === parent.id && feature.extensions.smartPart.role === 'main',
   );
   assert.ok(physical.length >= 2);
-  assert.deepEqual(new Set(physical.map((feature) => feature.properties.oneway)), new Set(['yes', '-1']));
+  assert.deepEqual(new Set(physical.map((feature) => propertyView(feature).oneway)), new Set(['yes', '-1']));
   assert.ok(physical.every((feature) => feature.structure === 'bridge'));
   const key = overlapBatches(overview, physical);
   assert.equal(new Set(physical.map(key)).size, 1);
@@ -325,7 +326,7 @@ test('legacy undivided roads remain readable and profile edits use two direction
   const paths = scene.features.filter((feature) => feature.extensions?.smartPart?.parent === undivided.id && feature.extensions.smartPart.role === 'main');
   assert.equal(undivided.extensions.smartRoad.mode, 'undivided');
   assert.equal(undivided.extensions.smartRoad.version, 2);
-  assert.deepEqual(new Set(paths.map(feature => feature.properties.oneway)), new Set(['yes', '-1']));
+  assert.deepEqual(new Set(paths.map(feature => propertyView(feature).oneway)), new Set(['yes', '-1']));
 });
 
 test('clearing both directly edited divided carriageways clears the source structure without reviving either member', () => {

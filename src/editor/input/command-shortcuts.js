@@ -15,7 +15,7 @@ export const COMMAND_SHORTCUTS = Object.freeze({
   boxTool: ["ctrl+b", "框选"],
   selectTool: ["ctrl+q", "选择工具"],
   cropImage: ["ctrl+shift+x", "裁剪图片"],
-  hole: ["ctrl+h", "绘制孔洞"],
+  hole: ["ctrl+h", "绘制孔洞/不相连区"],
   deleteNode: ["ctrl+delete", "删除节点"],
   selectAll: ["ctrl+a", "全选"],
   fit: ["", "适合画布"],
@@ -42,8 +42,8 @@ export const COMMAND_SHORTCUTS = Object.freeze({
   stylePresetDark: ["ctrl+alt+4", "暗黑样式"],
   stylePresetBright: ["ctrl+alt+3", "明亮样式"],
   help: ["ctrl+f1", "操作指南"],
-  tabRoad: ["ctrl+r", "道路选项卡"],
-  tabProperties: ["ctrl+p", "对象属性选项卡"],
+  tabRoad: ["ctrl+r", "属性选项卡"],
+  tabProperties: ["ctrl+p", "对象选项卡"],
   tabLayer: ["ctrl+l", "图层选项卡"],
   tabEngineering: ["ctrl+e", "工程选项卡"],
   tabFill: ["ctrl+shift+f", "填充选项卡"],
@@ -68,7 +68,7 @@ export const COMMAND_DEFAULTS = Object.freeze(
 );
 export const TAB_COMMANDS = Object.freeze({
   tabRoad: "road",
-  tabProperties: "properties",
+  tabProperties: "object",
   tabLayer: "layer",
   tabEngineering: "engineering",
   tabFill: "fill",

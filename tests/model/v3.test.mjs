@@ -1,4 +1,5 @@
 import { resolvedStyle, resolvedTextStyle } from '../../src/editor/model/style-resolver.js';
+import { propertyView, setProperty } from '../../src/editor/model/properties.js';
 import { createProject } from "../fixtures/ordinary-project.mjs";
 import { webcrypto } from 'node:crypto';
 import { test } from 'node:test';
@@ -25,10 +26,10 @@ function road() {
 test('new roads default to two-way and explicit unset survives loading', () => {
   const p = createProject();
   const a = addFeature(p, 'motorway', pts([0, 0], [100, 0]));
-  assert.equal(a.properties.oneway, 'no');
-  a.properties.oneway = '';
+  assert.equal(propertyView(a).oneway, 'no');
+  setProperty(a, 'oneway', '');
   assert.deepEqual(arrowLayout(p, a, 1), []);
-  assert.equal(validateProject(structuredClone(p)).features[0].properties.oneway, '');
+  assert.equal(propertyView(validateProject(JSON.parse(JSON.stringify(p))).features[0]).oneway, '');
 });
 test('catalog includes major roads, every link tier, special roads and OSM residential alias', () => {
   for (const id of [
@@ -76,7 +77,8 @@ test('dragging a coincident node keeps the other road at its original coordinate
 });
 test('arrows repeat at equal arc-length intervals and size does not depend on road width', () => {
   const { p, f } = road();
-  f.properties.oneway = 'yes';
+  // 方向是 tag 字段：通过公共入口写入会同步 tags，箭头布局只读 tags。
+  setProperty(f, 'oneway', 'yes');
   p.styles.primary.arrowSpacingPx = 100;
   const a = arrowLayout(p, f, 2);
   assert.equal(a.length, 20);
@@ -220,10 +222,10 @@ test('SVG px, mm, viewBox, full width and height calibration are distinct and co
 test('education and rail/metro stations retain their semantic fields and station symbols', () => {
   const p = createProject();
   const land = addFeature(p, 'education', pts([0, 0], [100, 0], [100, 100]));
-  assert.equal(land.properties.education, 'school');
+  assert.equal(propertyView(land).education, 'school');
   for (const type of ['rail_station', 'metro_station']) {
     const f = addFeature(p, type, pts([50, 50]));
-    assert.equal(f.properties.station, type==='metro_station'?'subway':'station');
+    assert.equal(propertyView(f).station, type==='metro_station'?'subway':'station');
     assert.match(drawing(p), new RegExp('data-map-symbol="' + type + '"'));
   }
   validateProject(p);
@@ -235,6 +237,6 @@ test('v2 migration keeps numeric custom rail widths and is idempotent', () => {
   delete f.style.widthPx; // A genuine v2 document has only its metric width.
   const migrated = validateProject(p);
   assert.equal(f.style.widthPx, 6);
-  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.schemaVersion, 6);
   assert.deepEqual(validateProject(structuredClone(migrated)), migrated);
 });
