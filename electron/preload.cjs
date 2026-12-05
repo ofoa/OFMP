@@ -24,6 +24,7 @@ contextBridge.exposeInMainWorld('desktop', {
   readSnapshot: (id, snapshot) => ipcRenderer.invoke('snapshot-read', { id, snapshot }),
   deleteSnapshot: (id, snapshot) => ipcRenderer.invoke('snapshot-delete', { id, snapshot }),
   save: (name, data) => ipcRenderer.invoke('save', { name, data }),
+  fetchOgfXml: (url) => ipcRenderer.invoke('ogf-download', url),
   readNameLibrary: () => ipcRenderer.invoke('name-library-read'),
   writeNameLibrary: (value) => ipcRenderer.invoke('name-library-write', value),
   saveProject: (name, data, saveAs = false) =>

@@ -118,6 +118,8 @@ const files = [
   "tests/geometry/building-split-variation.test.mjs",
   "tests/model/history-restore-refinements.test.mjs",
   "tests/model/file-workflows.test.mjs",
+  "tests/model/osm-export.test.mjs",
+  "tests/model/osm-import.test.mjs",
   "tests/geometry/fill-refinements.test.mjs",
   "tests/geometry/single-building-resize.test.mjs",
   "tests/render/visibility-style-refinements.test.mjs",

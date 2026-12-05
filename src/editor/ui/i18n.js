@@ -278,7 +278,11 @@ const translations = new Map(Object.entries({
   '工程框选': 'Engineering box select', '放大': 'Zoom in', '缩小': 'Zoom out', 'OSM 样式': 'OSM style',
   '新建平面地图': 'New plane map', '新建星球…': 'New planet…', '打开项目…': 'Open project…', '快捷键…': 'Keyboard shortcuts…',
   '载入示例地图': 'Load example map', '粘贴到原位置': 'Paste in place', '删除选中节点': 'Delete selected nodes', '显示 / 隐藏网格': 'Show / hide grid',
-  '另存为…': 'Save as…', '项目设置…': 'Project settings…', '导出地图…': 'Export map…', '自由变换…': 'Free transform…', '裁剪图片…': 'Crop image…',
+  '另存为…': 'Save as…', '项目设置…': 'Project settings…', '导出地图…': 'Export map…', '导出 OSM…': 'Export OSM…', '自由变换…': 'Free transform…', '裁剪图片…': 'Crop image…',
+  '载入 OGF 数据…': 'Load OGF data…', '载入 OGF 数据': 'Load OGF data', '载入方式': 'Load as',
+  '合并到当前地图': 'Merge into current map', '新建地图': 'New map', '下载': 'Download',
+  '从 OpenGeoFiction 按经纬度范围下载 OSM 数据。单次上限 0.25 平方度；数据会按标签映射到对应的 OFMP 图层。':
+    'Download OSM data from OpenGeoFiction for a geographic box. One request covers at most 0.25 square degrees; tags are mapped onto the matching OFMP layers.',
   '导入样式…': 'Import style…', '导出样式…': 'Export style…',
   '显示 / 隐藏文字': 'Show / hide labels', '显示 / 隐藏快捷键提示': 'Show / hide shortcut hints', '显示 / 隐藏比例尺': 'Show / hide scale bar',
   '显示 / 隐藏坐标': 'Show / hide coordinates', '显示 / 隐藏缩放控件': 'Show / hide zoom controls', '显示 / 隐藏当前图层提示': 'Show / hide current-layer hint',

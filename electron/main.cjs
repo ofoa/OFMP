@@ -235,7 +235,12 @@ ipcMain.handle('snapshot-read', (_, { id, snapshot }) => versions.readSnapshot(i
 ipcMain.handle('snapshot-delete', (_, { id, snapshot }) => versions.deleteSnapshot(id, snapshot));
 ipcMain.handle('save', async (_, { name, data }) => {
   if (typeof name !== 'string' || typeof data !== 'string') throw Error('Invalid file');
-  const result = await dialog.showSaveDialog(win, { defaultPath: path.basename(name) });
+  const filters = path.extname(name).toLowerCase() === '.osm'
+    ? [{ name: 'OpenStreetMap XML', extensions: ['osm'] }] : undefined;
+  const result = await dialog.showSaveDialog(win, {
+    defaultPath: path.basename(name),
+    ...(filters ? { filters } : {}),
+  });
   if (result.canceled) return false;
   if (name.endsWith('.ofmp')) {
     const savedName = await storage.saveProject(data, result.filePath);
@@ -247,6 +252,35 @@ ipcMain.handle('save', async (_, { name, data }) => {
         ? Buffer.from(data.slice(data.indexOf(',') + 1), 'base64') : data,
     );
   return true;
+});
+// The renderer runs under `connect-src 'self'`, so the OpenGeoFiction request
+// has to happen here.  Only the official read-only map endpoint is allowed:
+// the URL arrives from the renderer and must not become a generic downloader.
+const OGF_HOST = 'api.opengeofiction.net';
+ipcMain.handle('ogf-download', async (_, url) => {
+  if (typeof url !== 'string' || url.length > 2048) throw Error('OGF 请求地址无效');
+  let target;
+  try { target = new URL(url); } catch { throw Error('OGF 请求地址无效'); }
+  if (target.protocol !== 'https:' || target.hostname !== OGF_HOST || target.pathname !== '/api/0.6/map')
+    throw Error('仅支持从 OpenGeoFiction 官方接口载入数据');
+  let response;
+  try {
+    response = await fetch(target, {
+      headers: { Accept: 'application/xml', 'User-Agent': 'OFMP/' + app.getVersion() },
+      signal: AbortSignal.timeout(90000),
+    });
+  } catch (error) {
+    throw Error('无法连接 OpenGeoFiction：' +
+      (error?.name === 'TimeoutError' ? '请求超时' : error?.message || '网络错误'));
+  }
+  const body = await response.text();
+  if (!response.ok) {
+    const text = String(body).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    throw Error('OpenGeoFiction 返回 ' + response.status + (text ? '：' + text.slice(0, 160) : ''));
+  }
+  if (!/<osm[\s>]/.test(body)) throw Error('OpenGeoFiction 返回的不是 OSM 数据');
+  if (body.length > 64e6) throw Error('下载的数据过大，请缩小框选范围');
+  return body;
 });
 ipcMain.handle('save-project', async (_, { name, data, saveAs }) => {
   if (typeof name !== 'string' || typeof data !== 'string') throw Error('项目数据无效');
