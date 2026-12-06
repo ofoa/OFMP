@@ -21,8 +21,8 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
   const choose = async id => {
     const selector = '[data-category="' + id + '"] .layer-name';
     if (!await run(`!!document.querySelector(${JSON.stringify(selector)})`)) {
-      const group = id.startsWith('custom_') ? '自定义' : '路网';
-      await button('[data-expand="' + group + '"]');
+      const group = await run(`import('./src/editor/model/model.js').then(({category})=>category(${JSON.stringify(id)}, drawingFixture)?.group)`);
+      await button('[data-layer-tab="' + group + '"]');
     }
     await button(selector);
   };

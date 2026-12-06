@@ -153,6 +153,8 @@ const translations = new Map(Object.entries({
   '选择对象': "Select object", '选择对象以开始': 'Select an object to begin', '对象': 'Object', '样式': 'Style', '变换': 'Transform', '图层': 'Layers',
   '工具': 'Tools', '路口': 'Intersections', '属性': 'Properties', '道路': 'Roads', '交通路线': 'Transport routes', '水系': 'Water', '建筑': 'Buildings',
   '用地': 'Land use', '设施': 'Amenities', '特殊线条': 'Special lines', '自定义': 'Custom', '地名': 'Places', 'SVG': 'SVG',
+  '点图层': 'Point layers', '线图层': 'Line layers', '面图层': 'Area layers', '其他': 'Other',
+  '全部': 'All', '清除筛选': 'Clear filter', '图层筛选': 'Layer filter',
   '项目设置': 'Project settings', '地图': 'Map', '画布': 'Canvas', '界面': 'Interface', '选择功能': 'Selection',
   '界面与绘制': 'Interface & drawing', '绘制选项': 'Drawing options', '手绘路径精细度': 'Freehand detail',
   '更平滑': 'Smoother', '保留细节': 'Keep detail', '手绘路径精细度设置无效': 'Invalid freehand detail setting',

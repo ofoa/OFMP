@@ -49,32 +49,95 @@ main > footer {
 }
 .layers {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr) minmax(0, auto) 35px;
+  grid-template-rows: auto auto auto auto minmax(0, 1fr) minmax(0, auto) 35px;
   min-height: 0;
   height: 100%;
   overflow: hidden;
   padding-bottom: 0;
 }
-.layers > #layerList,
-.layers > #referenceList {
-  min-height: 0;
-  overflow: auto;
-}
 .layers > #layerSearch {
   grid-row: 3;
   align-self: start;
 }
-.layers > #layerList {
+.layers > .layer-filter {
   grid-row: 4;
 }
-.layers > #referenceList {
+.layers > .layer-browser {
   grid-row: 5;
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+.layers > .layer-browser > .layer-tabs,
+.layers > .layer-browser > #layerList,
+.layers > #referenceList {
+  min-height: 0;
+  overflow: auto;
+}
+.layers > #referenceList {
+  grid-row: 6;
   max-height: 35%;
+}
+.layers .layer-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px 8px;
+}
+.layers .layer-filter button {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 4px 2px;
+  border: 1px solid #3b4a52;
+  border-radius: 5px;
+  background: transparent;
+  color: #aec0c8;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.layers .layer-filter button[aria-pressed='true'] {
+  border-color: #4d7a6a;
+  background: #34564c;
+  color: #e0fff0;
+}
+.layers .layer-filter .layer-filter-clear {
+  flex: 0 0 26px;
+  padding: 4px 0;
+}
+.layers .layer-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 6px 8px 8px;
+  border-right: 1px solid #35474f;
+}
+.layers .layer-tabs button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 28px;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #aec0c8;
+  font-size: 11px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.layers .layer-tabs button[aria-pressed='true'] {
+  background: #2b4744;
+  color: #e0fff0;
+}
+.layers .layer-filter em {
+  color: #738c99;
+  font-style: normal;
 }
 .layers .aside-footer {
   position: relative;
   inset: auto;
-  grid-row: 6;
+  grid-row: 7;
   align-self: stretch;
   width: 100%;
   min-width: 0;
@@ -691,7 +754,14 @@ body.planet-overview .active-layer-badge {
 }
 body.planet-overview > .workspace > .layers {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr) minmax(0, auto) 35px;
+  grid-template-rows: auto auto auto auto minmax(0, 1fr) minmax(0, auto) 35px;
+}
+body.planet-overview > .workspace > .layers > .layer-filter,
+body.planet-overview > .workspace > .layers .layer-tabs {
+  display: none;
+}
+body.planet-overview > .workspace > .layers > .layer-browser {
+  grid-template-columns: minmax(0, 1fr);
 }
 /* Keep the real left sidebar/resizer in planet overview.  The old rule hid
    both handles, which left the layer list looking detached from the width

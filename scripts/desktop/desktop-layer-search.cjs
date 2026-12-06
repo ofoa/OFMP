@@ -21,7 +21,7 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
   const at = (x, y) => run(`(()=>{const p=new DOMPoint(${x},${y}).matrixTransform(document.getElementById('map').getScreenCTM());return {x:p.x,y:p.y}})()`);
   const insertText = async (text) => { await wc.debugger.sendCommand('Input.insertText', { text }); await wait(); };
   const load = async () => {
-    await run(`(async()=>{const {createProject,addFeature}=await import('./src/editor/model/model.js');const p=createProject();p.extent={width:600,height:350};addFeature(p,'street',[{x:60,y:150},{x:540,y:150}]);addFeature(p,'label_country',[{x:150,y:80}],{name:'国家'});addFeature(p,'footway',[{x:60,y:220},{x:540,y:220}]);const t=new DataTransfer();t.items.add(new File([JSON.stringify(p)],'search.ofmp'));const e=document.getElementById('fileOpen');e.files=t.files;e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    await run(`(async()=>{const {createProject,addFeature}=await import('./src/editor/model/model.js');const p=createProject();p.extent={width:600,height:350};addFeature(p,'street',[{x:60,y:150},{x:540,y:150}]);addFeature(p,'label_country',[{x:150,y:80}],{name:'国家'});addFeature(p,'footway',[{x:60,y:220},{x:540,y:220}]);p.references.push({id:'search-image',name:'街区底图.png',data:document.createElement('canvas').toDataURL(),x:10,y:10,width:40,height:40,opacity:1});const t=new DataTransfer();t.items.add(new File([JSON.stringify(p)],'search.ofmp'));const e=document.getElementById('fileOpen');e.files=t.files;e.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     await wait(500);
     const select = await run(`(()=>{const e=document.querySelector('[data-tool="select"]');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     await input.click(select);
@@ -31,6 +31,51 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     win.setSize(1280, 820); wc.focus(); await wait(300);
     await load();
 
+    const mapContent = await run(`(() => {
+      const tabs = document.querySelector('#layerTabs');
+      const list = document.querySelector('#layerList');
+      const tab = group => tabs.querySelector('[data-layer-tab="' + group + '"]');
+      tab('路网').click();
+      const roads = list.querySelectorAll('[data-category]').length;
+      const imageInRoads = !!list.querySelector('[data-reference-layer]');
+      const favorites = !!list.querySelector('[data-action="favorite"], [data-expand]');
+      tab('图片').click();
+      return {
+        width: tabs.getBoundingClientRect().width,
+        counts: tabs.querySelectorAll('em').length,
+        all: !!tab('__all__'),
+        relations: !!tab('关系'),
+        roads,
+        imageInRoads,
+        favorites,
+        imageId: list.querySelector('[data-reference-layer]')?.dataset.referenceLayer,
+        section: list.querySelector('.layer-section')?.dataset.layerGroup,
+        sections: list.querySelectorAll('.layer-section').length,
+      };
+    })()`);
+    assert.ok(mapContent.roads > 20, 'the roads category includes layers formerly hidden under More');
+    assert.deepEqual({ ...mapContent, roads: undefined }, {
+      width: 72, counts: 0, all: false, relations: false, roads: undefined, imageInRoads: false, favorites: false,
+      imageId: 'search-image', section: '图片', sections: 1,
+    });
+    const sidebarBounds = await run(`(() => {
+      const { x, y, width, height } = document.querySelector('.layers').getBoundingClientRect();
+      return { x: Math.ceil(x), y: Math.ceil(y), width: Math.floor(width) - 1, height: Math.floor(height) - 1 };
+    })()`);
+    await wait();
+    await fs.writeFile(path.join(output, 'image-category.png'), (await wc.capturePage(sidebarBounds)).toPNG());
+    assert.equal(await run(`(() => {
+      document.querySelector('[data-layer-domain="line"]').click();
+      const tabs = document.querySelector('#layerTabs');
+      const result = tabs.querySelector('[data-layer-tab="路网"]') &&
+        !tabs.querySelector('[data-layer-tab="建筑"]');
+      document.querySelector('[data-layer-clear]').click();
+      tabs.querySelector('[data-layer-tab="路网"]').click();
+      return !!result;
+    })()`), true, 'line filter hides area-only categories');
+    await wait();
+    await fs.writeFile(path.join(output, 'road-category.png'), (await wc.capturePage(sidebarBounds)).toPNG());
+
     const sidebar = await run(`(()=>{const e=document.getElementById('layerSearch');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     await input.click(sidebar); await insertText('guo');
     assert.ok(await run(`document.querySelector('[data-category="label_country"]')`), 'sidebar pinyin search should show 国家');
@@ -39,7 +84,7 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     await input.click(await at(300, 150));
     await input.key('Alt');
     assert.equal(await run(`document.querySelector('.layer-picker')?.classList.contains('layer-picker')`), true, 'Alt opens layer picker');
-    await input.keyDown('Shift'); await input.key(' '); await input.keyUp('Shift');
+    await input.key(' ');
     assert.equal(await run(`document.querySelector('.layer-search-overlay')?.hidden`), false, 'Space opens top search');
     assert.equal(await run(`document.querySelector('.layer-search-overlay input')===document.activeElement`), true, 'search input receives focus');
     const searchLayout = await run(`(()=>{const overlay=document.querySelector('.layer-search-overlay');const viewport=document.getElementById('viewport');const o=overlay.getBoundingClientRect();const v=viewport.getBoundingClientRect();const bg=getComputedStyle(overlay).backgroundColor;return {overlay:{x:o.x,y:o.y,right:o.right,bottom:o.bottom,width:o.width,height:o.height},viewport:{x:v.x,y:v.y,right:v.right,bottom:v.bottom,width:v.width,height:v.height},centerDelta:Math.abs((o.left+o.right)/2-(v.left+v.right)/2),background:bg}})()`);
@@ -53,7 +98,7 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     await input.key('Escape');
     assert.equal(await run(`document.querySelector('.layer-search-overlay')?.hidden`), true, 'Escape closes search first');
     assert.equal(await run(`!!document.querySelector('.layer-picker')`), true, 'Escape leaves picker open');
-    await input.keyDown('Shift'); await input.key(' '); await input.keyUp('Shift');
+    await input.key(' ');
     await insertText('renxingdao');
     const viewportRect = await run(`(()=>{const r=document.getElementById('viewport').getBoundingClientRect();return {x:Math.max(0,r.x-40),y:Math.max(0,r.y-20),width:Math.min(innerWidth-r.x+40,Math.min(innerWidth,1020)),height:Math.min(180,innerHeight-r.y+20)}})()`);
     const overlayCrop = await wc.capturePage(viewportRect);
@@ -67,7 +112,7 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     // The canvas remains the positioning context at narrow widths too.
     win.setSize(760, 700);
     await wait(220);
-    await input.keyDown('Shift'); await input.key(' '); await input.keyUp('Shift');
+    await input.key(' ');
     const narrowLayout = await run(`(()=>{const overlay=document.querySelector('.layer-search-overlay');const viewport=document.getElementById('viewport');const o=overlay.getBoundingClientRect();const v=viewport.getBoundingClientRect();return {inside:o.left>=v.left-1&&o.right<=v.right+1&&o.top>=v.top-1&&o.bottom<=v.bottom+1,centerDelta:Math.abs((o.left+o.right)/2-(v.left+v.right)/2),width:o.width,viewportWidth:v.width}})()`);
     assert.ok(narrowLayout.inside && narrowLayout.centerDelta < 2, `narrow search overlay should remain inside and centered: ${JSON.stringify(narrowLayout)}`);
     await fs.writeFile(path.join(output, 'layer-search-overlay-narrow.png'), (await wc.capturePage({ x: 0, y: 0, width: 760, height: 220 })).toPNG());

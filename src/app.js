@@ -151,11 +151,15 @@ import { nearestOrthogonalGuide as findOrthogonalGuide, selectOrthogonalReferenc
 import { createSideRoads } from './editor/geometry/side-roads.js';
 import {
   layerMarkup,
+  layerTabsMarkup,
+  layerFilterMarkup,
+  layerTabGroups,
   sideRoadDialog,
   showForm,
   scaleMarkup,
 } from './editor/ui/editor-ui.js';
-import { COMMON_TYPES, LABEL_DEFAULT_PLACE, LABEL_TYPES, labelMetrics } from './editor/model/catalog.js';
+import { LAYER_DOMAIN_ORDER } from "./editor/model/layer-domain.js";
+import { LABEL_DEFAULT_PLACE, LABEL_TYPES, labelMetrics } from './editor/model/catalog.js';
 import { AutosaveController } from './editor/state/autosave.js';
 import { isRoad, isRail, defaultLevel, osmHighway } from './editor/model/catalog.js';
 import { detachNode, remapNodes, spanNodes } from './editor/geometry/bridges.js';
@@ -424,8 +428,17 @@ let contentRevision = 0,
   terminalGeometryRevision = 0,
   cameraRevision = 0,
   layerQuery = '',
+  layerDomainFilter = new Set(),
+  layerGroupFilter = null,
   lastSceneKey = '';
 let layerSearchOverlay = null;
+let layerFilterBar = null, layerTabsBar = null;
+let layerTabActive = null;
+function effectiveLayerDomains() {
+  return layerDomainFilter.size === 0 || layerDomainFilter.size === LAYER_DOMAIN_ORDER.length
+    ? null : new Set(layerDomainFilter);
+}
+
 let shortcutSpaceScopeKey;
 
 function syncShortcutSpaceScope() {
@@ -448,8 +461,7 @@ let refreshedReferenceProject = null;
 const vectorPreviewJobs = new Map();
 const vectorPreviewFailures = new Map();
 let vectorPreviewTail = Promise.resolve();
-const expandedGroups = new Set(),
-  tileCache = new VectorTileCache(),
+const tileCache = new VectorTileCache(),
   zoomLevels = new ZoomLevels();
 function indexedSourceTail() {
   return tileCache.sourceProject === project && tileCache.sourceFeatures === project.features &&
@@ -2565,14 +2577,28 @@ function panels() {
   // to do nothing).  Cropped local edits still use the normal layer renderer.
   if (!(isPlanet(project) && !planetUI?.isEditing?.())) {
     const list = $('layerList');
+    const domains = effectiveLayerDomains();
+    if (layerFilterBar) updateMarkup(layerFilterBar, layerFilterMarkup(domains));
+    if (!mobile && layerTabsBar) {
+      const groups = layerTabGroups(project, { domains, query: layerQuery });
+      const activeGroup = category(active)?.group;
+      const activeChanged = active !== layerTabActive;
+      layerTabActive = active;
+      if ((activeChanged && !layerQuery.trim() && groups.includes(activeGroup)) ||
+          !groups.includes(layerGroupFilter)) {
+        layerGroupFilter = groups.includes(activeGroup) ? activeGroup : groups[0] ?? null;
+      }
+      updateMarkup(layerTabsBar, layerTabsMarkup(groups, layerGroupFilter));
+    }
     updateMarkup(list, layerMarkup(project, {
       active,
       hidden,
       locked,
       viewOnly,
-      expanded: expandedGroups,
       query: layerQuery,
       mobile,
+      domains,
+      focusGroup: mobile ? null : layerGroupFilter,
     }));
     if (mobile) list.closest('.layers').classList.toggle('android-layer-target', mobileLayerTarget);
     if (mobile) refreshAndroidLayerColumns(list);
@@ -5664,14 +5690,6 @@ function chooseLayer(id, action) {
       markNodes(null, []);
     }
     cancelClick();
-    if (action === 'favorite') {
-      edit(() => {
-        const favorites = new Set(settings(project).favorites || COMMON_TYPES);
-        favorites.has(id) ? favorites.delete(id) : favorites.add(id);
-        project.extensions.display = { ...project.extensions.display, favorites: [...favorites] };
-      });
-      return;
-    }
     if (action === 'visible') {
       hidden.has(id) ? hidden.delete(id) : hidden.add(id);
       selected = selected.filter((fid) => visible(featureById(fid)));
@@ -5780,14 +5798,6 @@ $('layerList').onpointerdown = (e) => {
     choosePlanetLayer(planetGroup.dataset.planetKey, planetGroup.dataset.action, planetGroup);
     return;
   }
-  const expand = e.target.closest('[data-expand]');
-  if (expand) {
-    e.preventDefault();
-    const group = expand.dataset.expand;
-    expandedGroups.has(group) ? expandedGroups.delete(group) : expandedGroups.add(group);
-    panels();
-    return;
-  }
   const groupButton = e.target.closest('[data-group][data-action]');
   if (groupButton) {
     e.preventDefault();
@@ -5846,13 +5856,6 @@ $('layerList').onclick = (e) => {
       chooseLayer(referenceLayerKey(referenceRow.dataset.referenceLayer));
     const row = e.target.closest('[data-category]');
     if (row && !e.target.closest('[data-action]')) chooseLayer(row.dataset.category);
-    return;
-  }
-  const expand = e.target.closest('[data-expand]');
-  if (expand) {
-    const g = expand.dataset.expand;
-    expandedGroups.has(g) ? expandedGroups.delete(g) : expandedGroups.add(g);
-    panels();
     return;
   }
   const groupButton = e.target.closest('[data-group][data-action]');
@@ -8729,14 +8732,58 @@ if (mobile) {
 }
 search.setAttribute('aria-label', '搜索图层');
 document.querySelector('.layer-actions').after(search);
+layerFilterBar = document.createElement('div');
+layerFilterBar.id = 'layerFilter';
+layerFilterBar.className = 'layer-filter';
+layerFilterBar.setAttribute('role', 'toolbar');
+layerFilterBar.setAttribute('aria-label', '图层筛选');
+search.after(layerFilterBar);
+layerFilterBar.onclick = (event) => {
+  if (event.target.closest('[data-layer-clear]')) {
+    layerDomainFilter.clear();
+    layerGroupFilter = null;
+    panels();
+    return;
+  }
+  const button = event.target.closest('[data-layer-domain]');
+  if (!button) return;
+  const domain = button.dataset.layerDomain;
+  const current = effectiveLayerDomains();
+  if (!current) layerDomainFilter = new Set([domain]);
+  else if (current.has(domain)) {
+    current.delete(domain);
+    layerDomainFilter = current;
+  } else {
+    current.add(domain);
+    layerDomainFilter = current;
+  }
+  panels();
+};
 if (mobile) {
   const columns = document.createElement('div');
   columns.className = 'android-layer-columns';
   const categories = document.createElement('nav');
   categories.className = 'android-layer-categories';
   categories.setAttribute('aria-label', '图层类别');
-  search.after(columns);
+  layerFilterBar.after(columns);
   columns.append(categories, $('layerList'));
+} else {
+  const browser = document.createElement('div');
+  browser.className = 'layer-browser';
+  layerTabsBar = document.createElement('nav');
+  layerTabsBar.id = 'layerTabs';
+  layerTabsBar.className = 'layer-tabs';
+  layerTabsBar.setAttribute('aria-label', '图层类别');
+  layerTabsBar.onclick = (event) => {
+    const button = event.target.closest('[data-layer-tab]');
+    if (!button) return;
+    layerGroupFilter = button.dataset.layerTab;
+    panels();
+    $('layerList').scrollTop = 0;
+    document.getElementById('layerSearch')?.blur();
+  };
+  layerFilterBar.after(browser);
+  browser.append(layerTabsBar, $('layerList'));
 }
 search.oninput = () => {
   layerQuery = search.value;

@@ -10,6 +10,7 @@ const files = [
   "tests/ui/map-export.test.mjs",
   "tests/ui/layer-tools-map-check.test.mjs",
   "tests/ui/layer-search.test.mjs",
+  "tests/model/layer-domain.test.mjs",
   "tests/ui/shortcut-release.test.mjs",
   "tests/electron/keyboard-routing.test.cjs",
   "tests/engineering/orthogonal-engineering-actions.test.mjs",

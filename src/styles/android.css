@@ -48,11 +48,19 @@ html.android-editor {
   left: 0;
   width: var(--android-left-width);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   padding-top: 8px;
   background: var(--touch-shell);
 }
 .android-editor .workspace > .layers > :is(.panel-title, .layer-actions, .aside-footer) { display: none; }
+.android-editor body .layers > .layer-filter {
+  grid-row: 2;
+}
+.android-editor body .layers > .layer-filter button {
+  min-height: 34px;
+  font-size: 12px;
+}
+
 .android-editor body .layers > #layerSearch {
   display: block;
   grid-row: 1;
@@ -805,7 +813,7 @@ html.android-editor {
 .android-editor body .android-exit-actions > .android-delete-confirm { color: #ffc0ae; background: #59333a; }
 .android-layer-columns {
   display: grid;
-  grid-row: 2;
+  grid-row: 3;
   grid-template-columns: fit-content(30%) minmax(0, 1fr);
   min-height: 0;
 }
@@ -994,6 +1002,7 @@ html.android-editor {
   display: block;
   overflow: hidden auto;
 }
+.android-editor body.planet-overview .layers > .layer-filter { display: none; }
 .android-editor body.planet-overview .android-layer-columns > .android-layer-categories { display: none; }
 .android-editor body.planet-overview .android-layer-columns > #layerList {
   display: block;
