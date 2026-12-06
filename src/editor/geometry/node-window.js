@@ -64,7 +64,9 @@ class NodeWindow {
   nativePath(ring) {
     return this.nativePaths[ring] ??= nativePreparePathWindow(this.ids[ring], this.project.nodes, this.closed || ring > 0);
   }
-  disposeNativePaths() {
+  disposeNativeIndexes() {
+    nativeDisposeSegments(this.nativeSegments);
+    this.nativeSegments = null;
     this.nativePaths.forEach(nativeDisposePathWindow);
     this.nativePaths.length = 0;
   }
@@ -99,22 +101,17 @@ class NodeWindow {
     }
   }
   update(ids) {
-    nativeDisposeSegments(this.nativeSegments);
-    this.nativeSegments = null;
-    this.disposeNativePaths();
+    this.disposeNativeIndexes();
     for (const id of ids) {
-      let position = this.positions.get(id);
-      if (!position) {
-        for (let ring = 0; ring < this.ids.length; ring++) {
-          const index = this.ids[ring].indexOf(id);
-          if (index >= 0) {
-            position = { ring, index };
-            this.positions.set(id, position);
-            break;
-          }
-        }
+      let positions = this.positions.get(id);
+      if (!positions) {
+        positions = [];
+        for (const [ring, nodes] of this.ids.entries())
+          for (let index = nodes.indexOf(id); index >= 0; index = nodes.indexOf(id, index + 1))
+            positions.push({ ring, index });
+        if (positions.length) this.positions.set(id, positions);
       }
-      if (!position) continue;
+      if (!positions.length) continue;
       const update = (node, index) => {
         if (!node || index < node.start || index >= node.end) return;
         if (node.left) {
@@ -123,10 +120,11 @@ class NodeWindow {
         }
         this.bounds(node);
       };
-      update(this.roots[position.ring], position.index);
-      if (position.index) update(this.roots[position.ring], position.index - 1);
-      else if (this.closed || position.ring > 0)
-        update(this.roots[position.ring], this.ids[position.ring].length - 1);
+      for (const { ring, index } of positions) {
+        update(this.roots[ring], index);
+        if (index) update(this.roots[ring], index - 1);
+        else if (this.closed || ring > 0) update(this.roots[ring], this.ids[ring].length - 1);
+      }
     }
   }
   visible(box, pixelSize = 0) {
@@ -206,7 +204,6 @@ class NodeWindow {
       }
     };
     this.roots.forEach(visit);
-    if (best) this.positions.set(best.id, { ring: best.ring, index: best.index });
     return best;
   }
   nearestMatchingNode(q, radius, exclude = null, endpointsOnly = false) {
@@ -225,7 +222,6 @@ class NodeWindow {
       }
     };
     this.roots.forEach(visit);
-    if (best) this.positions.set(best.id,{ring:best.ring,index:best.index});
     return best;
   }
   nearestSegment(q, radius = Infinity) {
@@ -340,7 +336,7 @@ export function nodeWindow(project, feature) {
     entry.lengths.some((length, i) => length !== currentRings[i]?.length)
   ) {
     if (entry?.project === project && entry.revision === revision) unregister(state, entry);
-    entry?.disposeNativePaths();
+    entry?.disposeNativeIndexes();
     entry = new NodeWindow(project, feature);
     entry.revision = revision;
     cache.set(feature, entry);
@@ -349,6 +345,8 @@ export function nodeWindow(project, feature) {
   return entry;
 }
 export function updateNodeWindows(project, ids) {
+  const removed = ids.filter(id => !Object.hasOwn(project.nodes, id));
+  if (removed.length) forgetNodeWindows(project, [], removed);
   const state = projectState(project), affected = new Set();
   for (const id of ids)
     for (const window of state.owners.get(id) || []) affected.add(window);
@@ -359,14 +357,20 @@ export function updateNodeWindows(project, ids) {
     if (current === window) current.update(ids);
   }
 }
-export function forgetNodeWindows(project, features) {
+export function forgetNodeWindows(project, features, removedNodes = []) {
   const state = projectState(project);
-  for (const feature of features) {
-    const entry = cache.get(feature);
+  const windows = new Set(features.map(feature => cache.get(feature)));
+  // Smart-road views can index a temporary copy of a carriageway. Its
+  // identity differs from the saved feature in the history patch.
+  for (const id of removedNodes) {
+    for (const entry of state.owners.get(id) || []) windows.add(entry);
+    state.owners.delete(id);
+  }
+  for (const entry of windows) {
     if (entry?.project !== project) continue;
     unregister(state, entry);
-    entry.disposeNativePaths();
-    cache.delete(feature);
+    entry.disposeNativeIndexes();
+    if (cache.get(entry.feature) === entry) cache.delete(entry.feature);
   }
 }
 export function clearNodeWindows(project, { preserveSVG = false } = {}) {

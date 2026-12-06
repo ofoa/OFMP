@@ -26,6 +26,7 @@ const files = [
   "tests/ui/editor-refinement.test.mjs",
   "tests/geometry/smooth-line.test.mjs",
   "tests/geometry/surface-pick.test.mjs",
+  "tests/geometry/node-window-invalidation.test.mjs",
   "tests/engineering/engineering-attachment.test.mjs",
   "tests/engineering/engineering-box-selection.test.mjs",
   "tests/engineering/engineering-alignment.test.mjs",

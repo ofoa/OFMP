@@ -84,6 +84,159 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
       await input.keyUp('Shift'); await input.keyUp('Control'); await wait();
       assert.deepEqual(await branchEnd(), after.end);
     });
+    const checkHistoryStep = async (redo = false) => {
+      await input.keyDown('Control');
+      if (redo) await input.keyDown('Shift');
+      await input.key('z');
+      if (redo) await input.keyUp('Shift');
+      await input.keyUp('Control');
+      await wait();
+      assert.doesNotMatch(await run("document.getElementById('toast').textContent"), /读取历史记录失败/);
+    };
+    await check('history restores a dragged member insertion with its smart centreline selected', async () => {
+      await load(`p.defaults.primary.smartRoadEnabled=true;
+        const {connectSmartRoadCrossings}=await import('./src/smart-roads/model/smart-topology.js');
+        const axis=addFeature(p,'primary',[{x:180,y:390},{x:820,y:390}],{
+          extensions:{smartRoad:{enabled:true,version:2,mode:'divided',forwardWidth:10,backwardWidth:10,medianWidth:32}}});
+        connectSmartRoadCrossings(p,axis);
+        const member=p.features.find(f=>f.extensions?.smartPart?.parent===axis.id&&f.extensions.smartPart.band==='forward');
+        window.undoMemberFixture={axis:axis.id,member:member.id,y:p.nodes[member.nodes[0]].y};`);
+      const { axis, member, y } = await run('undoMemberFixture');
+      const read = async () => (await state()).featureNodes.find(f => f.id === member);
+      const before = await read();
+      await input.click(await at(470, y));
+      assert.deepEqual((await state()).selected, [member]);
+      await input.drag(await at(470, y), await at(470, y + 55));
+      const inserted = await read();
+      assert.equal(inserted.nodes, before.nodes + 1);
+      await input.click(await at(370, 390));
+      assert.deepEqual((await state()).selected, [axis]);
+      await checkHistoryStep();
+      assert.deepEqual(await read(), before);
+      assert.deepEqual((await state()).selected, [axis]);
+      await checkHistoryStep(true);
+      assert.deepEqual(await read(), inserted);
+
+      const extra = inserted.points.find(point => !before.points.some(p => p.x === point.x && p.y === point.y));
+      await input.click(await at(extra.x, extra.y));
+      await input.click(await at(extra.x, extra.y));
+      assert.equal((await state()).nodeOwner, member);
+      await input.key('Delete'); await wait();
+      assert.deepEqual(await read(), before);
+      await input.click(await at(370, 390));
+      assert.deepEqual((await state()).selected, [axis]);
+      await checkHistoryStep();
+      assert.deepEqual(await read(), inserted);
+      await checkHistoryStep(true);
+      assert.deepEqual(await read(), before);
+    });
+    await check('history restores smart-road splits, joins and whole-object deletion', async () => {
+      await load(`const {connectSmartRoadCrossings}=await import('./src/smart-roads/model/smart-topology.js');
+        const axis=addFeature(p,'primary',[{x:150,y:410},{x:480,y:410},{x:810,y:410}],{
+          extensions:{smartRoad:{enabled:true,version:2,mode:'divided',forwardWidth:10,backwardWidth:10,medianWidth:32}}});
+        connectSmartRoadCrossings(p,axis);`);
+      const geometry = async () => (await state()).featureNodes;
+      const original = await geometry();
+      await input.click(await at(330, 410));
+      await input.click(await at(480, 410));
+      await input.key('p'); await wait();
+      const split = await geometry();
+      assert.equal(split.filter(f => f.smart).length, 2);
+      await checkHistoryStep();
+      assert.deepEqual(await geometry(), original);
+      await checkHistoryStep(true);
+      assert.deepEqual(await geometry(), split);
+
+      await input.click(await at(330, 410));
+      await input.keyDown('Control'); await input.keyDown('Shift');
+      await input.click(await at(650, 410));
+      await input.keyUp('Shift'); await input.keyUp('Control');
+      assert.equal((await state()).selected.length, 2);
+      await input.key('j'); await wait();
+      const joined = await geometry();
+      assert.equal(joined.filter(f => f.smart).length, 1);
+      await checkHistoryStep();
+      assert.deepEqual(await geometry(), split);
+      await checkHistoryStep(true);
+      assert.deepEqual(await geometry(), joined);
+
+      await input.click(await at(330, 410));
+      await input.key('Delete'); await wait();
+      const released = await geometry();
+      assert.equal(released.length, 2);
+      assert.ok(released.every(f => !f.smart && f.part === null));
+      await checkHistoryStep();
+      assert.deepEqual(await geometry(), joined);
+      await checkHistoryStep(true);
+      assert.deepEqual(await geometry(), released);
+
+      await input.click(await at(330, released[0].points[0].y));
+      assert.deepEqual((await state()).selected, [released[0].id]);
+      await input.key('Delete'); await wait();
+      assert.deepEqual(await geometry(), released.slice(1));
+      await checkHistoryStep();
+      assert.deepEqual(await geometry(), released);
+      await checkHistoryStep(true);
+      assert.deepEqual(await geometry(), released.slice(1));
+    });
+    await check('smart road drag after channelization moves its carriageways and connector ends', async () => {
+      await load(`p.defaults.primary.smartRoadEnabled=true;
+        const {connectSmartRoadCrossings}=await import('./src/smart-roads/model/smart-topology.js');
+        const a=addFeature(p,'primary',[{x:150,y:380},{x:375,y:380},{x:850,y:380}]);
+        const b=addFeature(p,'primary',[{x:570,y:110},{x:570,y:670}]);
+        connectSmartRoadCrossings(p,a);connectSmartRoadCrossings(p,b);
+        window.channelAxes=[a.id,b.id];`);
+      const axes = await run('channelAxes');
+      await input.click(await at(375, 380));
+      await input.keyDown('Control'); await input.keyDown('Shift');
+      await input.click(await at(570, 230));
+      await input.keyUp('Shift'); await input.keyUp('Control');
+      assert.deepEqual((await state()).selected.sort(), axes.slice().sort());
+      await button('[data-road-tool="road-connector"]');
+      await input.move(await at(570, 380)); await wait();
+      assert.equal(await run("document.querySelectorAll('[data-road-junction-preview] path').length"), 4);
+      await input.key('Enter'); await wait();
+
+      const read = () => run(`(()=>{
+        const p=drawingFixture,[a,b]=channelAxes;
+        const parts=id=>p.features.filter(f=>f.extensions?.smartPart?.parent===id)
+          .map(f=>[f.id,f.nodes.map(n=>[p.nodes[n].x,p.nodes[n].y])]);
+        const connectors=p.features.filter(f=>f.extensions?.generatedConnection);
+        const contacts=id=>p.features.filter(f=>f.extensions?.smartPart?.parent===id)
+          .flatMap(f=>f.nodes.flatMap(n=>(p.nodes[n].crossingPeers||[]).filter(v=>v.endpoint).map(v=>{
+            const a=p.nodes[n],b=p.nodes[v.node];return [v.node,a.x,a.y,Math.hypot(a.x-b.x,a.y-b.y)];
+          }))).sort((a,b)=>a[0].localeCompare(b[0]));
+        return {a:parts(a),contacts:contacts(a),otherContacts:contacts(b),
+          connectors:connectors.map(f=>f.id),axis:p.nodes[p.features.find(f=>f.id===a).nodes[1]]};
+      })()`);
+      const before = await read();
+      assert.equal(before.connectors.length, 4);
+      assert.equal(before.contacts.length, 4);
+      assert.equal(before.otherContacts.length, 4);
+      await input.click(await at(375, 380));
+      assert.ok((await state()).selected.includes(axes[0]));
+      await input.drag(await at(375, 380), await at(375, 300), { steps: 16 });
+      const after = await read();
+      assert.ok(Math.abs(after.axis.y - before.axis.y) > 60);
+      assert.deepEqual(after.a.map(([id]) => id), before.a.map(([id]) => id));
+      assert.notDeepEqual(after.a, before.a);
+      assert.deepEqual(after.otherContacts, before.otherContacts);
+      assert.deepEqual(after.contacts.map(q => q[0]), before.contacts.map(q => q[0]));
+      assert.ok(after.contacts.every((q, i) => q[3] < 1e-6 && Math.abs(q[2] - before.contacts[i][2]) > 15),
+        JSON.stringify({ before: before.contacts, after: after.contacts }));
+      await shot('smart-channelization-after-drag');
+
+      const geometry = async () => (await state()).featureNodes
+        .filter(f => before.connectors.includes(f.id) || before.a.some(([id]) => id === f.id));
+      const finalGeometry = await geometry();
+      await input.keyDown('Control'); await input.key('z'); await input.keyUp('Control'); await wait();
+      const restored = await geometry();
+      assert.notDeepEqual(restored, finalGeometry);
+      assert.equal(restored.length, finalGeometry.length);
+      await input.keyDown('Control'); await input.keyDown('Shift'); await input.key('z');
+      await input.keyUp('Shift'); await input.keyUp('Control'); await wait();
+      assert.deepEqual(await geometry(), finalGeometry);
+    });
     await check('drawing metrics follow the ordinary line and polygon previews', async () => {
       const readout = () => run("document.querySelector('[data-drawing-metrics] text:last-child')?.textContent ?? null");
       for (const [category, distance, bearing] of [

@@ -13,6 +13,7 @@ import {
   joinSmartMemberBindings,
 } from '../../smart-roads/model/smart-member.js';
 import { translateSmartMemberBaselines, reflowSmartRoadMembers } from '../../smart-roads/model/member-reflow.js';
+import { liveMemberEndpointPeers } from '../../smart-roads/model/member-attachments.js';
 import { initializeObjectPaint, resolvedStyle, objectPropertyAllowed } from '../model/style-resolver.js';
 import { releaseSmartEndTargets, incomingEndTargetRoads } from '../../smart-roads/geometry/end-target.js';
 import { drawingRoadProfile, roadProfile, smartRoadAllowed } from '../../smart-roads/model/profile.js';
@@ -135,13 +136,27 @@ export function moveObjects(p, ids, delta, gesture = null) {
         }
       for (const f of objects) remapNodes(f, replacements);
     }
+    const nodeIds = new Set(objects.flatMap(allNodes));
+    let lookup = indexes?.lookup;
+    for (const member of objects) {
+      if (!smartMemberParts(member).some(part => smartParents.has(part.parent))) continue;
+      for (const id of member.nodes) {
+        if (!p.nodes[id]?.crossingPeers?.some(peer => peer.endpoint)) continue;
+        if (!lookup) {
+          const byId = new Map(p.features.map(feature => [feature.id, feature]));
+          lookup = id => byId.get(id);
+        }
+        for (const peer of liveMemberEndpointPeers(p, member, id, lookup))
+          nodeIds.add(peer.node);
+      }
+    }
     work = {
       project: p,
       objects,
       smartParents,
       objectIds: new Set(objects.map(f=>f.id)),
       dependentRoads: incomingEndTargetRoads(p,objects.map(f=>f.id)),
-      nodeIds: [...new Set(objects.flatMap(allNodes))],
+      nodeIds: [...nodeIds],
       relations: p.relations.filter(
         (relation) => relation.type === 'crossing' && group.has(relation.a) && group.has(relation.b),
       ),

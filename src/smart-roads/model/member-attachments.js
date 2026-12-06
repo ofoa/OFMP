@@ -4,9 +4,9 @@ import { persistentSmartPart, smartMemberParts } from './smart-member.js';
 
 const EPSILON = 1e-6;
 const endpointPair = road => [road.nodes[0], road.nodes.at(-1)];
-const ordinaryEndpointRoad = road => road?.geometry === 'line' && isRoad(road.category) &&
+const endpointRoad = road => road?.geometry === 'line' && isRoad(road.category) &&
   !road.extensions?.smartRoad?.enabled && !road.extensions?.svgSource &&
-  !smartMemberParts(road).length && road.nodes[0] !== road.nodes.at(-1);
+  road.nodes[0] !== road.nodes.at(-1);
 const roadPlane = (road, id) => {
   const index = road.nodes.indexOf(id);
   const span = road.spans?.find(({ from, to }) => {
@@ -29,7 +29,7 @@ function markMemberAttachment(point, member, id) {
 }
 
 export function bindSmartMemberEndpoint(project, branch, endpoint, attachment) {
-  if (!attachment || !ordinaryEndpointRoad(branch) ||
+  if (!attachment || !endpointRoad(branch) ||
       !endpointPair(branch).includes(endpoint)) return;
   const member = project.features.find(road => road.id === attachment.road);
   const node = project.nodes[attachment.node], peer = project.nodes[endpoint];
@@ -40,9 +40,9 @@ export function bindSmartMemberEndpoint(project, branch, endpoint, attachment) {
   markMemberAttachment(node, member, attachment.node);
 }
 
-// Historic T-junctions have distinct coincident node IDs, but no marker on
-// the member. Only recover endpoints on the old generated geometry. A move,
-// kink, grade-separated junction, or an explicit baseline vertex is left alone.
+// Historic joins may have coincident node IDs without an attachment after
+// loading. Only recover unambiguous, same-plane contacts on inherited
+// geometry. A saved junction or engineering route may end at a baseline vertex.
 export function restoreLegacyMemberEndpoints(project, members, roads) {
   const candidates = new Map();
   const key = point => point.x + ':' + point.y;
@@ -50,28 +50,30 @@ export function restoreLegacyMemberEndpoints(project, members, roads) {
     const baseline = persistentSmartPart(member).baseline;
     if (!baseline?.length) continue;
     const known = new Set(baseline.map(point => point.nodeId));
-    for (const id of member.nodes.slice(1, -1)) {
+    for (const id of new Set(member.nodes)) {
       const point = project.nodes[id];
-      if (!point || known.has(id) || point.generatedBy || point.crossingPeers?.length) continue;
+      if (!point || point.generatedBy || point.crossingPeers?.some(peer => peer.endpoint)) continue;
       const at = key(point);
       if (!candidates.has(at)) candidates.set(at, []);
-      candidates.get(at).push({ member, id, point, baseline });
+      candidates.get(at).push({ member, id, point, baseline, inherited: known.has(id) });
     }
   }
   if (!candidates.size) return;
   for (const branch of roads) {
-    if (!ordinaryEndpointRoad(branch)) continue;
+    if (!endpointRoad(branch) || smartMemberParts(branch).length) continue;
     for (const id of endpointPair(branch)) {
       const point = project.nodes[id];
       if (!point) continue;
       const matches = candidates.get(key(point));
       if (!matches) continue;
       const plane = roadPlane(branch, id);
-      const eligible = matches.filter(({ member, id: node, baseline }) => node !== id &&
+      const generatedPath = branch.extensions?.generatedConnection || branch.extensions?.engineeringGuideIds;
+      const eligible = matches.filter(({ member, id: node, baseline, inherited }) => node !== id &&
+        (generatedPath || (!inherited && !endpointPair(member).includes(node))) &&
         roadPlane(member, node) === plane && nearestOnPoints(baseline, point)?.d <= EPSILON);
       if (eligible.length === 1) {
         addPeer(eligible[0].point, branch, id);
-        eligible[0].point.generatedBy = 'road-attachment';
+        markMemberAttachment(eligible[0].point, eligible[0].member, eligible[0].id);
       }
     }
   }
@@ -84,7 +86,7 @@ export function liveMemberEndpointPeers(project, member, id, lookup) {
   return point.crossingPeers.filter(peer => {
     if (!peer.endpoint) return false;
     const branch = lookup(peer.road), endpoint = project.nodes[peer.node];
-    return ordinaryEndpointRoad(branch) && endpointPair(branch).includes(peer.node) &&
+    return endpointRoad(branch) && endpointPair(branch).includes(peer.node) &&
       endpoint && distance(point, endpoint) <= EPSILON && roadPlane(branch, peer.node) === plane;
   });
 }

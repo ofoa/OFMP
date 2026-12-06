@@ -90,6 +90,12 @@ export function installNameGenerator({ getProject, getInput, onApplied = () => {
     if (!input) return;
     input.value = name;
     input.dispatchEvent(new Event('input', { bubbles: true }));
+    if (popup?.classList.contains('name-generator-inline')) {
+      // Keep focus in the rename dialog and open the IME within this tap.
+      input.focus();
+      input.setSelectionRange(name.length, name.length);
+      return;
+    }
     input.dispatchEvent(new Event('change', { bubbles: true }));
     const currentInput = getInput(appliedTarget) || input;
     onApplied(appliedTarget, name, currentInput);

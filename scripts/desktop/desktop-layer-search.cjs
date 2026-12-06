@@ -35,35 +35,75 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
       const tabs = document.querySelector('#layerTabs');
       const list = document.querySelector('#layerList');
       const tab = group => tabs.querySelector('[data-layer-tab="' + group + '"]');
+      const allIsDefault = tab('__all__').getAttribute('aria-pressed') === 'true';
       tab('路网').click();
       const roads = list.querySelectorAll('[data-category]').length;
       const imageInRoads = !!list.querySelector('[data-reference-layer]');
-      const favorites = !!list.querySelector('[data-action="favorite"], [data-expand]');
+      const favorites = !!list.querySelector('[data-action="favorite"]');
+      const standaloneExpand = !!list.querySelector('[data-expand]');
+      tab('__all__').click();
+      const roadExpand = () => list.querySelector('[data-expand="路网"]');
+      const roadRows = () => list.querySelectorAll('[data-layer-group="路网"] [data-category]');
+      const collapsedCount = roadRows().length;
+      const imageInAll = !!list.querySelector('[data-reference-layer]');
+      roadExpand().click();
+      const expandedCount = roadRows().length;
+      const favorite = () => list.querySelector('[data-layer-group="路网"] [data-action="favorite"][aria-pressed="false"]');
+      const chosen = favorite().closest('[data-category]').dataset.category;
+      favorite().click();
+      const chosenRow = () => list.querySelector('[data-category="' + chosen + '"]');
+      roadExpand().click();
+      const pinned = chosenRow()?.querySelector('[data-action="favorite"]').getAttribute('aria-pressed') === 'true';
+      chosenRow().querySelector('[data-action="favorite"]').click();
+      const unpinned = !chosenRow();
       tab('图片').click();
+      const contentWidth = Math.ceil(Math.max(...[...tabs.querySelectorAll('button span')].map(
+        span => span.getBoundingClientRect().width)) + 27);
       return {
         width: tabs.getBoundingClientRect().width,
+        contentWidth,
         counts: tabs.querySelectorAll('em').length,
         all: !!tab('__all__'),
+        allIsDefault,
         relations: !!tab('关系'),
         roads,
         imageInRoads,
         favorites,
+        standaloneExpand,
+        collapsedCount,
+        expandedCount,
+        imageInAll,
+        pinned,
+        unpinned,
         imageId: list.querySelector('[data-reference-layer]')?.dataset.referenceLayer,
         section: list.querySelector('.layer-section')?.dataset.layerGroup,
         sections: list.querySelectorAll('.layer-section').length,
       };
     })()`);
     assert.ok(mapContent.roads > 20, 'the roads category includes layers formerly hidden under More');
-    assert.deepEqual({ ...mapContent, roads: undefined }, {
-      width: 72, counts: 0, all: false, relations: false, roads: undefined, imageInRoads: false, favorites: false,
+    const { width, contentWidth, collapsedCount, expandedCount, ...sidebarContent } = mapContent;
+    assert.ok(Math.abs(width - contentWidth) < 2, JSON.stringify({ width, contentWidth }));
+    assert.ok(collapsedCount < expandedCount && expandedCount === mapContent.roads);
+    assert.deepEqual({ ...sidebarContent, roads: undefined }, {
+      counts: 0, all: true, allIsDefault: true, relations: false, roads: undefined,
+      imageInRoads: false, favorites: true, standaloneExpand: false, imageInAll: true, pinned: true, unpinned: true,
       imageId: 'search-image', section: '图片', sections: 1,
     });
+    await run("import('./src/editor/ui/i18n.js').then(({setLocale})=>setLocale('en'))");
+    await wait();
+    assert.ok(await run(`document.querySelector('#layerTabs').getBoundingClientRect().width > ${width}`),
+      'the English labels require a wider category column');
+    await run("import('./src/editor/ui/i18n.js').then(({setLocale})=>setLocale('zh-CN'))");
+    await wait();
     const sidebarBounds = await run(`(() => {
       const { x, y, width, height } = document.querySelector('.layers').getBoundingClientRect();
       return { x: Math.ceil(x), y: Math.ceil(y), width: Math.floor(width) - 1, height: Math.floor(height) - 1 };
     })()`);
     await wait();
     await fs.writeFile(path.join(output, 'image-category.png'), (await wc.capturePage(sidebarBounds)).toPNG());
+    await run("document.querySelector('[data-layer-tab=\"__all__\"]').click()");
+    await wait();
+    await fs.writeFile(path.join(output, 'all-categories.png'), (await wc.capturePage(sidebarBounds)).toPNG());
     assert.equal(await run(`(() => {
       document.querySelector('[data-layer-domain="line"]').click();
       const tabs = document.querySelector('#layerTabs');

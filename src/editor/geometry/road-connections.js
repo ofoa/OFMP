@@ -3,6 +3,8 @@ import { isRoad } from '../model/catalog.js';
 import { atDistance, measure, nearestOnPoints, sliceLine } from './line-math.js';
 import { insertAt } from './geometry.js';
 import { circularConnection } from '../../smart-roads/geometry/circular-path.js';
+import { bindSmartMemberEndpoint } from '../../smart-roads/model/member-attachments.js';
+import { persistentSmartPart, smartMemberViews } from '../../smart-roads/model/smart-member.js';
 import { simplifyPolylinePoints } from './simplify.js';
 import { simplifyTolerance } from '../state/settings.js';
 import { drivingSide } from '../model/driving-side.js';
@@ -235,7 +237,7 @@ function replaceNodes(project, feature, points) {
   const old = new Set(feature.nodes);
   feature.nodes = points.map((point) => {
     const id = point.id && project.nodes[point.id] ? point.id : uid();
-    project.nodes[id] = { x: point.x, y: point.y };
+    project.nodes[id] ??= { x: point.x, y: point.y };
     old.delete(id);
     return id;
   });
@@ -245,17 +247,36 @@ function replaceNodes(project, feature, points) {
   feature.style = { ...feature.style, startCap: 'round', endCap: 'round' };
 }
 
+function bindJoinSeam(project, branch, seam) {
+  for (const member of smartMemberViews(branch)) {
+    const baseline = persistentSmartPart(member)?.baseline;
+    if (!baseline?.length) continue;
+    const hit = nearestOnPoints(baseline, seam);
+    if (!hit || hit.d > EPSILON) continue;
+    const a = baseline[hit.index], b = baseline[hit.index + 1];
+    if (hit.t <= EPSILON && member.nodes.includes(a.nodeId)) return a.nodeId;
+    if (hit.t >= 1 - EPSILON && member.nodes.includes(b.nodeId)) return b.nodeId;
+    if (hit.t <= EPSILON || hit.t >= 1 - EPSILON) continue;
+    const nodeId = uid();
+    project.nodes[nodeId] = { x: seam.x, y: seam.y };
+    baseline.splice(hit.index + 1, 0, { ...project.nodes[nodeId], nodeId,
+      fraction: a.fraction + (b.fraction - a.fraction) * hit.t });
+    return nodeId;
+  }
+}
+
 export function applyJoin(project, preview, options = {}) {
   const changed = [];
   for (const item of preview) {
     const branch = item.branch,
-      path = measure(pointsOf(project, branch)),
+      path = measure(branch.nodes.map(id => ({ ...project.nodes[id], id }))),
       branchStation = item.branchFlowsInto ? item.aStation : item.bStation,
       retained = item.endpoint.atStart
         ? sliceLine(path, branchStation, path.length)
         : sliceLine(path, 0, branchStation);
     const target = item.branchFlowsInto ? item.end : item.start,
       targetNode = insertAt(project, item.base, target),
+      smartTarget = persistentSmartPart(item.base),
       curvePoints = options.simplifyGenerated
         ? simplifyPolylinePoints(item.points, simplifyTolerance(project))
         : item.points,
@@ -266,12 +287,21 @@ export function applyJoin(project, preview, options = {}) {
         : item.branchFlowsInto
           ? curvePoints
           : [...curvePoints].reverse();
-    if (item.endpoint.atStart) curve[0] = { ...curve[0], id: targetNode };
-    else curve[curve.length - 1] = { ...curve.at(-1), id: targetNode };
+    const contact = item.endpoint.atStart ? 0 : curve.length - 1;
+    curve[contact] = { ...project.nodes[targetNode], id: smartTarget ? undefined : targetNode };
+    // Bound the rewritten tail at its tangent point so the unchanged part
+    // of a two-node carriageway still inherits edits from its centreline.
+    const seam = item.endpoint.atStart ? 0 : retained.length - 1;
+    const seamId = bindJoinSeam(project, branch, retained[seam]);
+    if (seamId) retained[seam] = { ...retained[seam], id: seamId };
+    const farEnd = item.endpoint.atStart ? retained.length - 1 : 0;
+    retained[farEnd] = item.endpoint.atStart ? path.points.at(-1) : path.points[0];
     const points = item.endpoint.atStart
       ? [...curve, ...retained.slice(1)]
       : [...retained, ...curve.slice(1)];
     replaceNodes(project, branch, points);
+    if (smartTarget) bindSmartMemberEndpoint(project, branch,
+      item.endpoint.atStart ? branch.nodes[0] : branch.nodes.at(-1), { road: item.base.id, node: targetNode });
     changed.push(branch);
   }
   return changed;
@@ -283,11 +313,14 @@ export function addConnectors(project, preview, options = {}) {
     const categoryId = options.category || connectionCategory([item.from, item.to]);
     const fromNode = insertAt(project, item.from, item.start),
       toNode = insertAt(project, item.to, item.end),
+      smartFrom = persistentSmartPart(item.from),
+      smartTo = persistentSmartPart(item.to),
       curvePoints = options.simplifyGenerated
         ? simplifyPolylinePoints(item.points, simplifyTolerance(project))
         : item.points,
       points = curvePoints.map((point, index) =>
-        index === 0 ? { ...point, id: fromNode } : index === curvePoints.length - 1 ? { ...point, id: toNode } : point,
+        index === 0 ? { ...project.nodes[fromNode], id: smartFrom ? undefined : fromNode }
+          : index === curvePoints.length - 1 ? { ...project.nodes[toNode], id: smartTo ? undefined : toNode } : point,
       );
     const feature = addFeature(project, categoryId, points, {
       style: Number(options.width) > 0 ? { widthM: Number(options.width) } : {},
@@ -296,6 +329,8 @@ export function addConnectors(project, preview, options = {}) {
         generatedConnection: { radius: Number(options.radius) || 18, precision: Number(options.precision) || 2 },
       },
     });
+    if (smartFrom) bindSmartMemberEndpoint(project, feature, feature.nodes[0], { road: item.from.id, node: fromNode });
+    if (smartTo) bindSmartMemberEndpoint(project, feature, feature.nodes.at(-1), { road: item.to.id, node: toNode });
     features.push(feature);
   }
   return features;

@@ -17,6 +17,8 @@ import { RAILWAY_PRESETS, defaultRailwayPreset } from '../geometry/alignment/pre
 import { trimEngineeringGuide } from '../geometry/engineering-trim.js';
 import { simplifyPolylinePoints } from '../geometry/simplify.js';
 import { insertAt } from '../geometry/geometry.js';
+import { bindSmartMemberEndpoint } from '../../smart-roads/model/member-attachments.js';
+import { persistentSmartPart } from '../../smart-roads/model/smart-member.js';
 import { nearestOnPoints } from '../geometry/line-math.js';
 import { matchesKey } from '../input/bindings.js';
 import { settings, simplifyTolerance } from '../state/settings.js';
@@ -230,6 +232,12 @@ export function attachEngineeringGeneratedEndpoints(p, created, guides,
     const shared = insertAt(p, best.target, best.hit);
     if (shared === created.nodes[end ? 0 : created.nodes.length - 1])
       continue;
+    if (scope === 'road' && !created.extensions?.smartRoad?.enabled && persistentSmartPart(best.target)) {
+      const point = p.nodes[shared];
+      p.nodes[oldId] = { ...q, x: point.x, y: point.y };
+      bindSmartMemberEndpoint(p, created, oldId, { road: best.target.id, node: shared });
+      continue;
+    }
     created.nodes[end] = shared;
     delete p.nodes[oldId];
   }

@@ -814,11 +814,8 @@ html.android-editor {
 .android-layer-columns {
   display: grid;
   grid-row: 3;
-  grid-template-columns: fit-content(30%) minmax(0, 1fr);
+  grid-template-columns: fit-content(42%) minmax(0, 1fr);
   min-height: 0;
-}
-.android-editor[lang=en] .android-layer-columns {
-  grid-template-columns: clamp(72px, 20vmin, 82px) minmax(0, 1fr);
 }
 .android-editor[lang=en] body .android-layer-columns .android-layer-categories button {
   min-width: 0;
@@ -968,7 +965,6 @@ html.android-editor {
 .android-editor .android-layer-header-actions svg,
 .android-editor .android-category-settings-row svg { width: 15px; height: 15px; }
 @media (orientation: portrait) {
-  .android-editor .android-layer-columns { grid-template-columns: fit-content(31%) minmax(0,1fr); }
   .android-editor body .android-layer-columns .android-layer-categories button {
     min-width: 0;
     overflow: hidden;
@@ -2160,6 +2156,12 @@ html.android-editor {
   background-color: #142b34;
   color: var(--touch-ink);
 }
+.android-editor body #androidRename {
+  max-height: 76vh;
+  max-height: min(76vh, 560px);
+  max-height: min(76dvh, 560px);
+}
+.android-editor #androidRename > #androidRenameValue { flex: none; }
 .android-editor #androidRename .name-generator-options { margin-block: 6px; }
 .android-editor #androidRename .name-generator-results { display: grid; gap: 4px; }
 @media (orientation: landscape) {

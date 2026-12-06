@@ -65,7 +65,7 @@ main > footer {
 .layers > .layer-browser {
   grid-row: 5;
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
+  grid-template-columns: fit-content(45%) minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
 }

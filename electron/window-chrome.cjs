@@ -1,5 +1,5 @@
 const { ipcMain, screen } = require('electron');
-const EDITOR_WINDOW_WIDTH = 1520;
+const EDITOR_WINDOW_WIDTH = 1600;
 const EDITOR_TITLE_BAR = { color: '#202c29', symbolColor: '#d8e5e9', height: 52 };
 
 function installWindowChrome(win) {

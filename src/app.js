@@ -69,7 +69,7 @@ import { mercatorExportRegion } from './planet/edit-window.js';
 import { terrainImport, terrainExport } from './planet/terrain-import.js';
 import { groundDrag, groundFrame, localPlanetCoordinates, localReferenceTransform, longitudeNear } from './planet/ground-transform.js';
 import { runProgress } from './editor/ui/progress.js';
-import { groupName, orderedGroups } from './editor/ui/layer-groups.js';
+import { ALL_LAYER_GROUP, favoriteLayers, groupName, orderedGroups } from './editor/ui/layer-groups.js';
 import { gridMarkup } from './editor/render/grid.js';
 import { usesGraticule } from './planet/editor-grid.js';
 import { comparePaint, paintBand, paintClass, POINT_ICON_PAINT_BAND, preparedPaintOrder } from './editor/geometry/paint-order.js';
@@ -429,7 +429,7 @@ let contentRevision = 0,
   cameraRevision = 0,
   layerQuery = '',
   layerDomainFilter = new Set(),
-  layerGroupFilter = null,
+  layerGroupFilter = ALL_LAYER_GROUP,
   lastSceneKey = '';
 let layerSearchOverlay = null;
 let layerFilterBar = null, layerTabsBar = null;
@@ -461,7 +461,8 @@ let refreshedReferenceProject = null;
 const vectorPreviewJobs = new Map();
 const vectorPreviewFailures = new Map();
 let vectorPreviewTail = Promise.resolve();
-const tileCache = new VectorTileCache(),
+const expandedGroups = new Set(),
+  tileCache = new VectorTileCache(),
   zoomLevels = new ZoomLevels();
 function indexedSourceTail() {
   return tileCache.sourceProject === project && tileCache.sourceFeatures === project.features &&
@@ -2584,10 +2585,9 @@ function panels() {
       const activeGroup = category(active)?.group;
       const activeChanged = active !== layerTabActive;
       layerTabActive = active;
-      if ((activeChanged && !layerQuery.trim() && groups.includes(activeGroup)) ||
-          !groups.includes(layerGroupFilter)) {
-        layerGroupFilter = groups.includes(activeGroup) ? activeGroup : groups[0] ?? null;
-      }
+      if (!groups.includes(layerGroupFilter)) layerGroupFilter = ALL_LAYER_GROUP;
+      if (layerGroupFilter !== ALL_LAYER_GROUP && activeChanged && !layerQuery.trim() && groups.includes(activeGroup))
+        layerGroupFilter = activeGroup;
       updateMarkup(layerTabsBar, layerTabsMarkup(groups, layerGroupFilter));
     }
     updateMarkup(list, layerMarkup(project, {
@@ -2598,6 +2598,7 @@ function panels() {
       query: layerQuery,
       mobile,
       domains,
+      expanded: expandedGroups,
       focusGroup: mobile ? null : layerGroupFilter,
     }));
     if (mobile) list.closest('.layers').classList.toggle('android-layer-target', mobileLayerTarget);
@@ -5603,6 +5604,15 @@ function chooseLayer(id, action) {
     dirty=true;fillUI?.onLayerChange();panels();render();return;
   }
   if (!action && layerPicker?.restyleCategory?.(id)) return;
+  if (action === 'favorite') {
+    edit(() => {
+      const favorites = favoriteLayers(settings(project).favorites);
+      if (favorites.has(id)) favorites.delete(id);
+      else favorites.add(id);
+      project.extensions.display = { ...project.extensions.display, favorites: [...favorites] };
+    }, '设为常用');
+    return;
+  }
   if (['opacity', 'visible', 'view'].includes(action)) refreshedReferenceProject = null;
   if (action === 'opacity') {
     const anchor = id.startsWith('group:')
@@ -5850,6 +5860,14 @@ $('layerList').onclick = (e) => {
       choosePlanetLayer(planetGroup.dataset.planetKey, planetGroup.dataset.action, planetGroup);
     return;
   }
+  const expand = e.target.closest('[data-expand]');
+  if (expand) {
+    const group = expand.dataset.expand;
+    if (expandedGroups.has(group)) expandedGroups.delete(group);
+    else expandedGroups.add(group);
+    panels();
+    return;
+  }
   if (!activate) {
     const referenceRow = e.target.closest('[data-reference-layer]');
     if (referenceRow && !e.target.closest('[data-action]'))
@@ -5995,7 +6013,8 @@ function stepHistory(redo, preserveEngineering = false) {
         .map(key => [key, project.extensions[key]]);
       const realRailway = project.extensions?.display?.smoothRealRailway, defaults = project.defaults;
       const affected = [...patch.changed.values()];
-      forgetNodeWindows(project, affected.map(item => item.before).filter(Boolean));
+      const removedNodes = [...patch.nodes].filter(([, point]) => point === undefined).map(([id]) => id);
+      forgetNodeWindows(project, affected.map(item => item.before).filter(Boolean), removedNodes);
       historyCodec.applyTransition(project, patch);
       const restored = project;
       (redo ? history : future).push(currentRef);
@@ -8741,7 +8760,7 @@ search.after(layerFilterBar);
 layerFilterBar.onclick = (event) => {
   if (event.target.closest('[data-layer-clear]')) {
     layerDomainFilter.clear();
-    layerGroupFilter = null;
+    layerGroupFilter = ALL_LAYER_GROUP;
     panels();
     return;
   }
@@ -9248,7 +9267,8 @@ function installAndroidSelectionBar() {
     field.id = 'androidRenameValue';
     field.setAttribute('aria-label', '名称');
     field.value = input.value;
-    content.append(field, document.createElement('hr'));
+    content.before(field);
+    content.append(document.createElement('hr'));
     nameGeneratorUI.embed(field.id, content);
     dialog.addEventListener('close', () => {
       nameGeneratorUI.closeTarget(field.id);
@@ -9258,7 +9278,6 @@ function installAndroidSelectionBar() {
       }
       dialog.remove();
     }, { once: true });
-    field.addEventListener('change', event => { if (!event.isTrusted) dialog.close(); });
     open();
   }
   const openMore = (button, nodeMode) => {

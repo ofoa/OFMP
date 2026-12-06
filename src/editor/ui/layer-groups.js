@@ -1,5 +1,11 @@
 // Keep saved group identifiers stable; names and presentation order are independent.
 import { groupLabel } from './i18n.js';
+import { COMMON_TYPES } from '../model/catalog.js';
+
+export const ALL_LAYER_GROUP = '__all__';
+export const favoriteLayers = (savedFavorites) =>
+  new Set(savedFavorites ?? [...COMMON_TYPES, 'label_suburb', 'label_neighbourhood']);
+
 export const GROUP_ORDER = [
   '标记',
   '路网',
