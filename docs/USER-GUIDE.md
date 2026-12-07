@@ -34,7 +34,14 @@
 2. 启动区域编辑，框选区域并确认，可使用平面编辑的大部分工具。选择“保存编辑”把修改写回星球。要独立交付小区域，可截取成平面项目。
 3. 导出前选择地图范围。选取墨卡托全图时，两极超出投影有效纬度。桌面端可导入含高程波段的 GeoTIFF，设定等高距以生成等高线，或按地理范围导出 GeoTIFF。
 
-### 5. 保存、检查与恢复
+### 5. 载入 OGF 数据与导出 OSM
+
+1. “文件 → 载入 OGF 数据…”用与 JOSM 下载相同的框选手势。地图已有经纬度范围时，点“在地图上框选区域”再在图上拖动即可，按 Esc 或关闭对话框取消；也可直接填写西、东经度和南、北纬度。当前地图还没有范围时按钮不可用，先直接填经纬度载入一次。单次上限 0.25 平方度，超出时服务器会拒绝请求。
+2. 选“合并到当前地图”会把数据放到与经纬度对应的位置，一次撤回即可整体撤销。选“新建地图”会先确认已保存，再按该范围的实际米制尺寸建立新地图，并记住它的经纬度范围。
+3. 标签映射到 OFMP 图层：highway=residential 进居住区道路，building=* 进建筑，符合面条件的闭合线按面绘制，多面关系拆成面带内环孔洞。没有对应图层的标签落到通用自定义图层，原始标签仍完整保留在对象上。
+4. 带经纬度范围的地图可用“文件 → 导出 OSM…”写回。坐标按当前范围换算回 WGS84，共享节点去重、面自动闭合、孔洞写成多面关系，桥梁、隧道与站台语义保留。没有地理范围的项目该命令为灰色。
+
+### 6. 保存、检查与恢复
 
 先通过独立的“检查地图”功能定位问题，再决定是否使用自动修复。修改复杂对象前可创建版本快照。撤回和重做按编辑事务恢复。Android 使用设备内存档库管理项目，需要在系统文件管理器或另一设备使用时，先导出存档。
 
@@ -70,6 +77,13 @@ Type an object name or choose a suggestion from the place-name generator. Place 
 2. Start region editing, select and confirm an area, and use the planar editing tools. Save edits to write back to the planet. To deliver a region separately, crop it to a planar project.
 3. Choose the export extent. Whole-planet Mercator omits the poles beyond the projection's latitude limit. On desktop, import a GeoTIFF with an elevation band and set the contour interval, or export a georeferenced GeoTIFF.
 
-### 5. Save, inspect and recover
+### 5. Load OGF data and export OSM
+
+1. File → Load OGF data… uses the same box gesture as downloading in JOSM. When the map already has a geographic extent, press Pick area on the map and drag; press Esc or close the dialog to cancel. You can also type the west, east, south and north edges. Without an extent the picker stays disabled, so type the coordinates for the first download. One request covers at most 0.25 square degrees; larger boxes are refused by the server.
+2. Merge into current map places the download at its matching longitude and latitude, and a single undo removes it. New map confirms any unsaved changes, then builds a separate planar map at the true metre size of that box and remembers its geographic extent.
+3. Tags map onto OFMP layers: highway=residential becomes a residential road, building=* becomes a building, closed ways that read as areas are drawn as areas, and multipolygon relations become areas with inner rings for holes. Tags without a matching layer land on the generic custom layers, and every original tag is still kept on the object.
+4. A map with a geographic extent can be written back with File → Export OSM…. Coordinates are converted to WGS84 for the current extent, shared vertices are deduplicated, areas are closed, holes become multipolygon relations, and bridge, tunnel and platform semantics are preserved. The command is disabled for projects without bounds.
+
+### 6. Save, inspect and recover
 
 Open the separate Map Check tool to locate issues before applying any automatic fixes. Create a version snapshot before complex changes. Undo and redo restore editing transactions. Android manages projects in its on-device library. Export a project before copying it through the system file manager or opening it on another device.

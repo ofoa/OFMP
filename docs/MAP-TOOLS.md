@@ -294,6 +294,18 @@ Choose the import command for the asset type. For an image or SVG reference, che
 
 Use a project file to retain editable data. For image export, select the format, zoom and layers. In planet mode, also choose a geographic extent. Linework SVG is useful for editing layers in a vector editor. Android can export a file or save supported raster formats to the photo gallery.
 
+## 载入 OGF 数据 · Load OGF Data
+
+从“文件”菜单打开，填西、东经度和南、北纬度，或点“在地图上框选区域”后在图上拖出范围。拖动过程中按 Esc 或关闭对话框即可取消框选。单次范围上限 0.25 平方度。合并会叠加到当前地图的对应经纬度位置并可一次撤回；新建地图需先确认保存。当前地图没有经纬度范围时，框选按钮不可用。
+
+Open it from the File menu, then type the west, east, south and north edges or press Pick area on the map and drag a box. Press Esc or close the dialog to abandon the box. One request covers at most 0.25 square degrees. Merging adds the data to the current map at the matching coordinates and can be undone in one step; creating a new map confirms unsaved work first. The picker is unavailable while the current map has no geographic extent.
+
+## 导出 OSM · Export OSM
+
+只有带经纬度范围的项目可用，否则菜单项为灰色。导出按当前范围换算回 WGS84，共享节点去重、闭合面、孔洞写成多面关系。先在“检查地图”里处理自交和重叠，可减少下游疑义。
+
+Available only for projects with a geographic extent; otherwise the menu item is greyed out. Coordinates are converted back to WGS84 for the current extent, shared vertices are deduplicated, and holes are written as multipolygon relations. Run Map Check for self-intersections and overlaps first to reduce problems downstream.
+
 ## 星球截取与区域编辑 · Planet Extraction and Regional Editing
 
 先切到合适的投影，框选范围并确认。区域编辑后用“保存编辑”写回；需要独立文件时使用截取平面地图。写回前检查编辑范围内的对象与边缘衔接。

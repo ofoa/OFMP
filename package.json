@@ -11,6 +11,7 @@
     "dev": "node scripts/dev/serve.mjs",
     "test": "node scripts/test/run-suite.mjs",
     "test:desktop": "electron scripts/desktop/desktop-smoke.cjs",
+    "test:ogf-import": "electron scripts/desktop/desktop-ogf-import.cjs",
     "test:style-visual": "electron --disable-gpu --no-sandbox scripts/visual/style-preset-visual.cjs",
     "test:text-style-visual": "electron --disable-gpu --no-sandbox scripts/visual/osm-text-layer-visual.cjs",
     "test:complex-labels": "electron --disable-gpu --no-sandbox scripts/visual/complex-label-audit.cjs",

@@ -126,6 +126,8 @@ import { holePreview, applyAreaResult } from './editor/geometry/area-operations.
 import { operationHint, shortcutLabel } from './editor/ui/operation-hints.js';
 import { INTERFACE_COMPONENTS, applyInterfaceSettings } from './editor/state/interface-components.js';
 import { exportFileBase, projectFileName, exportDimensions, createRasterPDF, createTIFF, dataURLBytes, bytesDataURL } from './editor/render/map-export.js';
+import { projectToOsmXml, geoBounds } from './editor/export/osm.js';
+import { buildOsmFeatures, appendOsmFeatures, createProjectFromOsm, normalizeBbox, ogfMapUrl, fetchOgfXml, describeStats } from './editor/import/osm.js';
 import {renderExportMap}from './editor/render/export-map.js';
 import {mapExportDialog}from './editor/ui/map-export-dialog.js';
 import { HistoryCodec } from './editor/state/history-codec.js';
@@ -334,6 +336,8 @@ let project = createProject(),
   showLabels = true,
   bridgeSelection = null;
 project.name = defaultMapName();
+// Non-null while the user drags a geographic box for the OGF download dialog.
+let bboxPick = null;
 let planetFileName = '';
 const displayedProjectName = () => planetFileName || t(project.name);
 document.addEventListener('ofmp:localechange', () => {
@@ -2185,6 +2189,12 @@ function renderEditorOverlays(renderScale) {
         `<rect x="${Math.min(a.x, b.x)}" y="${Math.min(a.y, b.y)}" width="${Math.abs(a.x - b.x)}" height="${Math.abs(a.y - b.y)}" fill="#3c857222" stroke="#3c8572" stroke-width="${1 / renderScale}"/>`,
       );
     }
+  }
+  if (drag?.type === 'bbox') {
+    const a = drag.start, b = drag.current;
+    lines.push(
+      `<rect x="${Math.min(a.x, b.x)}" y="${Math.min(a.y, b.y)}" width="${Math.abs(a.x - b.x)}" height="${Math.abs(a.y - b.y)}" fill="#c2410c1f" stroke="#c2410c" stroke-width="${1 / renderScale}" stroke-dasharray="${4 / renderScale} ${2 / renderScale}"/>`,
+    );
   }
   if (map.dataset.tool !== 'engineering' && snapHit?.kind && !modifierDown(settings(project).drawSnapModifier)) {
     const indicator = snapHit.smartSnap?.point || snapHit;
@@ -4388,6 +4398,15 @@ map.addEventListener('pointerdown', (e) => {
   drawingPointerCommitted = false;
   freehandClickUntil = 0;
   const q = coord(e);
+  // The OGF download box owns the canvas while it is armed. It runs before the
+  // planet pan/crop gestures so the drag always belongs to the dialog.
+  if (bboxPick && e.button === 0) {
+    e.preventDefault();
+    cancelClick();
+    map.setPointerCapture(e.pointerId);
+    drag = { type: 'bbox', pointerId: e.pointerId, start: q, current: q, moved: false };
+    return;
+  }
   if (e.button === 0 && orthogonalDirectionPicking) {
     e.preventDefault();
     drawingPointerCommitted = true;
@@ -4838,6 +4857,12 @@ map.addEventListener('pointermove', (e) => {
   if (drag?.type === 'pan') return;
   const q = coord(e);
   cursorWorld = q;
+  if (drag?.type === 'bbox') {
+    drag.current = q;
+    drag.moved ||= Math.hypot(q.x - drag.start.x, q.y - drag.start.y) > 2 / scale();
+    scheduleRender();
+    return;
+  }
   if (mobile && bridgeSelection) {
     map.style.cursor = 'crosshair';
     scheduleRender();
@@ -5299,6 +5324,14 @@ function endDrag() {
   else if (!committedObjects && !committedRasterDrag && !committedNode) render();
 }
 map.addEventListener('pointerup', (event) => {
+  if (drag?.type === 'bbox' && event.button === 0) {
+    const start = drag.start, moved = drag.moved, end = coord(event);
+    drag = null;
+    render();
+    if (!moved) return notify('请在地图上拖动以框选范围');
+    finishBboxPick(start, end);
+    return;
+  }
   if (drag?.type === 'freehand' && event.pointerId === drag.pointerId && event.button === 0) {
     const stroke = drag, q = coord(event);
     drag = null;
@@ -6131,7 +6164,181 @@ async function saveFile(name, data, type = 'application/json') {
   return true;
 }
 const filename = () => project.name.replace(/[<>:"/\\|?*]/g, '_');
+async function exportOsmFile() {
+  if (!geoBounds(project)) return notify('当前项目没有地理范围（经 / 纬度），无法导出 OSM');
+  try {
+    const { xml, stats } = projectToOsmXml(project);
+    const ok = await saveFile(filename() + '.osm', xml, 'application/xml');
+    if (ok)
+      notify(
+        `OSM 已导出：${stats.features} 个地物 · ${stats.nodes} 个节点 · ${stats.ways} 条路径` +
+          (stats.relations ? ` · ${stats.relations} 个关系` : ''),
+      );
+  } catch (error) {
+    notify('OSM 导出失败：' + error.message);
+  }
+}
 let openedProjectFile = null;
+
+// ---------------------------------------------------------------- OGF 数据载入
+// Download an area from OpenGeoFiction (an OSM API 0.6 server) and either open
+// it as a new local map or merge it into the current georeferenced map.  The
+// box can be typed or dragged on the map, which is the same gesture JOSM uses
+// for "Download from OSM".
+function worldToGeo(point) {
+  const bounds = geoBounds(project);
+  if (!bounds) return null;
+  return {
+    longitude: bounds.minLon + (point.x / project.extent.width) * (bounds.maxLon - bounds.minLon),
+    latitude: bounds.maxLat - (point.y / project.extent.height) * (bounds.maxLat - bounds.minLat),
+  };
+}
+
+function cancelBboxPick(silent = false) {
+  if (!bboxPick) return;
+  const pick = bboxPick;
+  bboxPick = null;
+  window.removeEventListener('keydown', pick.onKey, true);
+  if (drag?.type === 'bbox') drag = null;
+  map.style.cursor = pick.cursor;
+  if (!silent) render();
+}
+
+function startBboxPick(onPick) {
+  if (!geoBounds(project))
+    return notify('当前地图没有经纬度范围。请先直接输入经纬度载入一次，之后就能在地图上框选');
+  cancelBboxPick(true);
+  const onKey = (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    cancelBboxPick();
+    notify('已取消框选');
+  };
+  bboxPick = { onPick, onKey, cursor: map.style.cursor };
+  window.addEventListener('keydown', onKey, true);
+  map.style.cursor = 'crosshair';
+  notify('在地图上拖动框选经纬度范围，按 Esc 取消');
+}
+
+function finishBboxPick(a, b) {
+  const pick = bboxPick;
+  cancelBboxPick(true);
+  if (!pick) return;
+  const first = worldToGeo({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) });
+  const second = worldToGeo({ x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) });
+  if (!first || !second) return notify('当前地图没有经纬度范围');
+  const clamp = (value, limit) => Math.min(limit, Math.max(-limit, value));
+  const box = {
+    west: +clamp(Math.min(first.longitude, second.longitude), 180).toFixed(6),
+    east: +clamp(Math.max(first.longitude, second.longitude), 180).toFixed(6),
+    south: +clamp(Math.min(first.latitude, second.latitude), MAX_LATITUDE).toFixed(6),
+    north: +clamp(Math.max(first.latitude, second.latitude), MAX_LATITUDE).toFixed(6),
+  };
+  if (!(box.east > box.west) || !(box.north > box.south))
+    return notify('框选范围太小，请重新框选');
+  pick.onPick(box);
+}
+
+async function loadOgfData({ bbox, mode }) {
+  let xml;
+  try {
+    xml = await runProgress('载入 OGF 数据', async (update) => {
+      await update(10, '正在请求 OpenGeoFiction');
+      const text = window.desktop?.fetchOgfXml
+        ? await window.desktop.fetchOgfXml(ogfMapUrl(bbox))
+        : await fetchOgfXml(bbox);
+      await update(65, '正在解析 OSM 数据');
+      return text;
+    });
+  } catch (error) {
+    return notify('载入 OGF 数据失败：' + error.message);
+  }
+  if (mode === 'merge' && geoBounds(project)) {
+    let built;
+    try {
+      built = buildOsmFeatures(xml, {
+        ...bbox,
+        width: project.extent.width,
+        height: project.extent.height,
+      });
+    } catch (error) {
+      return notify('解析 OGF 数据失败：' + error.message);
+    }
+    if (!built.stats.features) return notify('该范围内没有可载入的地物');
+    edit(() => appendOsmFeatures(project, built), '载入 OGF 数据');
+    return notify('已合并 OGF 数据：' + describeStats(built.stats));
+  }
+  if (!(await saveBeforeNewProject())) return;
+  let result;
+  try {
+    result = createProjectFromOsm(xml, { bbox });
+  } catch (error) {
+    return notify('解析 OGF 数据失败：' + error.message);
+  }
+  if (!result.stats.features) return notify('该范围内没有可载入的地物');
+  await loadProject(result.project);
+  notify('已载入 OGF 数据：' + describeStats(result.stats));
+}
+
+function ogfDialog() {
+  const bounds = geoBounds(project);
+  const value = (key) => {
+    if (!bounds) return '';
+    const degrees = {
+      west: bounds.minLon, east: bounds.maxLon, south: bounds.minLat, north: bounds.maxLat,
+    }[key];
+    return Number(degrees.toFixed(6));
+  };
+  const dialog = showForm({
+    id: 'ogfDownloadDialog',
+    title: '载入 OGF 数据',
+    // Docked to the right so the canvas stays usable for the box gesture.
+    placement: 'right-center',
+    description: '从 OpenGeoFiction 按经纬度范围下载 OSM 数据。单次上限 0.25 平方度；数据会按标签映射到对应的 OFMP 图层。',
+    submit: '下载',
+    fields: [
+      {
+        id: 'ogfMode',
+        label: '载入方式',
+        options: bounds
+          ? [['merge', '合并到当前地图'], ['new', '新建地图']]
+          : [['new', '新建地图']],
+        value: bounds ? 'merge' : 'new',
+      },
+      ...[['west', '西经度 / °'], ['east', '东经度 / °'], ['south', '南纬度 / °'], ['north', '北纬度 / °']]
+        .map(([id, label]) => ({
+          id, label, type: 'number', step: 'any', required: true, value: value(id),
+          placeholder: id === 'west' || id === 'east' ? '-180 … 180' : '0',
+        })),
+      { id: 'ogfPick', label: '在地图上框选区域', type: 'button', disabled: !bounds },
+    ],
+    action: (id, values, controls) => {
+      startBboxPick((box) => {
+        for (const key of ['west', 'east', 'south', 'north']) controls[key].value = box[key];
+        notify(`已框选 ${box.west}, ${box.south} 至 ${box.east}, ${box.north}`);
+      });
+    },
+    apply: (values) => {
+      const edges = ['west', 'south', 'east', 'north'].map((key) => values[key]);
+      if (!edges.every((edge) => Number.isFinite(edge))) throw Error('请填写完整的经纬度范围');
+      const bbox = normalizeBbox(edges);
+      queueMicrotask(() => loadOgfData({ bbox, mode: values.ogfMode }));
+      return true;
+    },
+  });
+  // Closing the dialog must also disarm a pending box pick, otherwise the
+  // next canvas drag would be swallowed by a picker without a dialog.
+  dialog.addEventListener('close', () => cancelBboxPick(true));
+  if (!bounds) {
+    const hint = document.createElement('p');
+    hint.className = 'field-help';
+    hint.textContent = '首次载入请直接输入经纬度；载入后该地图即带有地理范围，可以在图上框选。';
+    dialog.querySelector('form').prepend(hint);
+  }
+  return dialog;
+}
+
 async function saveProjectFile(saveAs = false) {
   document.activeElement?.blur();
   const savedProject = project, savedRevision = revision;
@@ -7073,6 +7280,8 @@ function selectWithinRegion(box, region, anchor, wholeCanvas = false) {
 }
 function commandEnabled(action) {
   if (action === 'exportTerrain') return !!project.extensions.terrainSources?.length;
+  if (action === 'exportOsm') return !!geoBounds(project);
+  if (action === 'loadOgf') return !isPlanet(project);
   if (isPlanet(project) && !planetUI?.isEditing?.()) {
     if (planetOverviewUnavailable.has(action)) return false;
     if (action === 'deleteFeature') return !!referenceSelection;
@@ -7115,6 +7324,11 @@ function runCommand(action) {
   if (mobile && action === 'import') return openAndroidImport();
   if (mobile && ['shortcuts', 'interface:showShortcutHints'].includes(action)) return;
   if (action === 'exportTerrain') return terrainExport(project, saveFile);
+  if (action === 'exportOsm') return exportOsmFile();
+  if (action === 'loadOgf') {
+    if (isPlanet(project)) return notify('星球模式下暂不支持载入 OGF 数据，请在平面地图中载入');
+    return ogfDialog();
+  }
   if (isPlanet(project) && !planetUI?.isEditing?.() && planetOverviewUnavailable.has(action) &&
       !(mobile && ['paste', 'pasteInPlace'].includes(action) && nodeClipboard?.format === 'ofmp-image-clipboard')) return;
   if (action === 'deleteFeature' && isPlanet(project) && referenceSelection)
