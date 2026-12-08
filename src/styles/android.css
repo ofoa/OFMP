@@ -12,7 +12,8 @@ html.android-editor {
 .android-editor #viewport { border-radius: 0; }
 .android-editor button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .android-editor .workspace {
-  --android-left-width: min(calc(100vmin - 58px), var(--android-left-content-width, 100vmin));
+  --android-left-min-width: 240px;
+  --android-left-width: min(calc(100vmin - 58px), max(var(--android-left-min-width), var(--android-left-content-width, var(--android-left-min-width))));
   --android-right-width: 44.444vmin;
   --android-side-left: 0px;
   --android-side-right: 0px;

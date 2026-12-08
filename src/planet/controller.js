@@ -1021,7 +1021,7 @@ export function installPlanet({
     const baseSection = referenceRows || matches('底图', 'Basemap')
       ? `<section class="layer-section" data-layer-group="planet-base"><div class="layer-group"><span>底图${items.length ? ` <em>${items.length}</em>` : ""}</span>${action(planetBaseGroup, true)}</div>${referenceRows || (mobile ? '<p class="android-layer-empty">暂无图片</p>' : '')}</section>` : '';
     list.innerHTML = dataSection + baseSection;
-    if (mobile) refreshAndroidLayerColumns(list);
+    if (mobile) refreshAndroidLayerColumns(list, project);
   }
   function refresh() {
     const p = getProject();

@@ -2614,7 +2614,7 @@ function panels() {
       focusGroup: mobile ? null : layerGroupFilter,
     }));
     if (mobile) list.closest('.layers').classList.toggle('android-layer-target', mobileLayerTarget);
-    if (mobile) refreshAndroidLayerColumns(list);
+    if (mobile) refreshAndroidLayerColumns(list, project);
   }
   const selectedReference = referenceSelection && referenceForLayer(referenceSelection);
   document.querySelectorAll('#layerList [data-reference-layer]').forEach(row => {

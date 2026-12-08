@@ -1,39 +1,42 @@
 import { updateMarkup } from './retained-markup.js';
 import { esc } from '../render/render.js';
 import { t } from './i18n.js';
+import { projectCategories } from '../model/model.js';
+import { groupName, orderedGroups } from './layer-groups.js';
 
 let measure;
 
-function fitSidebar(list, categories, overview) {
+function fitSidebar(list, project) {
   const workspace = list.closest('.workspace');
   if (!workspace) return;
   measure ??= document.createElement('canvas').getContext('2d');
-  const width = (elements) => Math.max(0, ...Array.from(elements, element => {
-    const style = getComputedStyle(element);
-    measure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-    const name = element.title || element.textContent.trim();
-    return Math.max(measure.measureText(name).width, measure.measureText(t(name)).width);
-  }));
+  measure.font = `12px ${getComputedStyle(list).fontFamily}`;
+  const width = names => Math.max(0, ...names.map(name =>
+    Math.max(measure.measureText(name).width, measure.measureText(t(name)).width)));
+  // Measure the map's layer catalog in both modes. The overview only shows
+  // a few rows, and their filenames should not resize the entire sidebar.
+  const layers = projectCategories(project);
+  const groups = [...orderedGroups(layers).map(groupName), '图片'];
   const portraitWidth = Math.min(window.innerWidth, window.innerHeight);
-  const categoryWidth = overview ? 0 : document.documentElement.lang === 'en'
+  const categoryWidth = document.documentElement.lang === 'en'
     ? Math.min(82, Math.max(72, portraitWidth * .2))
-    : Math.min((portraitWidth - 58) * .31, width(categories.children) + 18);
+    : Math.min((portraitWidth - 58) * .31, width(groups) + 18);
   const actionWidth = Math.min(30, Math.max(20, portraitWidth * .064));
   const gap = Math.min(5, Math.max(2, portraitWidth * .01));
-  const rowChrome = overview ? 4 * 30 + 42 : 5 * actionWidth + 6 * gap + 36;
+  const rowChrome = 5 * actionWidth + 6 * gap + 36;
   workspace.style.setProperty('--android-left-content-width',
-    `${Math.ceil(categoryWidth + width(list.querySelectorAll('.layer-name')) + rowChrome)}px`);
+    `${Math.ceil(categoryWidth + width(layers.map(layer => layer.name)) + rowChrome)}px`);
 }
 
-export function refreshAndroidLayerColumns(list) {
+export function refreshAndroidLayerColumns(list, project) {
   const categories = list.previousElementSibling;
   if (!categories?.classList.contains('android-layer-categories')) return;
+  fitSidebar(list, project);
   const sections = [...list.querySelectorAll(':scope > .layer-section')];
   if (document.body.classList.contains('planet-overview')) {
     categories.hidden = true;
     sections.forEach(section => { section.hidden = false; });
     list.classList.add('android-planet-layer-list');
-    fitSidebar(list, categories, true);
     return;
   }
   categories.hidden = false;
@@ -53,7 +56,6 @@ export function refreshAndroidLayerColumns(list) {
     });
   }
   select(selected);
-  fitSidebar(list, categories, false);
   categories.onclick = event => {
     const button = event.target.closest('[data-layer-column]');
     if (!button) return;
