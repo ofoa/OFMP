@@ -162,6 +162,8 @@ const translations = new Map(Object.entries({
   '返回地图': 'Back to map', '项目': 'Project', '保存与导入导出': 'Save and share',
   '地图样式': 'Map style', 'OSM 默认样式': 'OSM default', '图层操作': 'Layer actions', '框选设置': 'Box selection settings',
   '完成测量': 'Finish measurement', '退出测量': 'Exit measurement',
+  '测量对象': 'Measure objects', '取消测量对象': 'Stop measuring objects',
+  '请选择可测量的对象或连续节点': 'Select measurable objects or consecutive nodes.',
   '地图显示': 'Map display', '渲染质量': 'Render quality', '渲染质量设置无效': 'Invalid render quality',
   '清晰': 'Sharp', '均衡': 'Balanced', '流畅': 'Fast',
   '半径框反向输入': 'Reverse radius input', '绘制参考圆时吸附角平分线': 'Snap reference circle centres to angle bisectors',

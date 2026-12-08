@@ -147,6 +147,7 @@ import { compatibleOutlines, outlinePaint } from './editor/render/shared-outline
 import { cameraSceneFits, sceneCoverage, sceneNeedsRefresh, sceneWindow } from './editor/render/scene-window.js';
 import { dragPaintSelector, dragPaintOwners, patchDragScene } from './editor/render/drag-scene.js';
 import { nearestOnPoints, intersectsBox, pointInPolygon } from './editor/geometry/line-math.js';
+import { objectMeasurements, formatObjectMeasurement } from './editor/geometry/object-measurements.js';
 import { nearestOrthogonalGuide as findOrthogonalGuide, selectOrthogonalReference } from './editor/geometry/orthogonal-guide.js';
 import { createSideRoads } from './editor/geometry/side-roads.js';
 import {
@@ -349,6 +350,8 @@ let advanced = null,
 let measurement = null;
 let objectSearchPreview=[];
 let completedMeasurements = [];
+let measuringObjects = false;
+let objectMeasurementCache = null;
 let issueFocus = null, transformOpen = false;
 let cursorOnMap = false;
 let pendingModifierNodeAction = null;
@@ -2230,6 +2233,7 @@ function renderEditorOverlays(renderScale) {
   }
   lines.push(administrativeUI?.overlay()||'');
   lines.push(fillUI?.overlay()||'');
+  if (measuringObjects) lines.push(objectMeasurementMarkup(renderScale));
   updateEditorOverlay(lines.join(''));
   refreshEngineeringOverlay();
   if (labelEditor)
@@ -3146,6 +3150,7 @@ function setTool(value, preserve = false, options = {}) {
   if (isPlanet(project) && !planetUI?.isEditing?.() && !['select', 'measure'].includes(value)) value = 'select';
   const preserveSelection = ['insert','delete-node'].includes(value) || !!options.preserveSelection;
   touchTools.pan = touchTools.move = touchTools.direction = false;
+  if (value === 'measure') stopObjectMeasurement();
   if (value !== 'measure') { measurement = null; completedMeasurements=[]; }
   map.dispatchEvent(new CustomEvent('editor-tool-change',
     { detail: { tool: value, engineering: !!options.engineering, railway: !!options.railway, preserveFill:!!options.preserveFill } }));
@@ -3224,6 +3229,64 @@ const measurementDistance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const measurementText = (value, area = false) => area
   ? value >= 1e6 ? `${(value / 1e6).toFixed(2)} km²` : `${value.toFixed(1)} m²`
   : value >= 1000 ? `${(value / 1000).toFixed(2)} km` : `${value.toFixed(1)} m`;
+const objectMeasurementLabel = () => measuringObjects ? '取消测量对象' : '测量对象';
+function currentObjectMeasurements() {
+  if (!selected.length || isPlanet(project)) return [];
+  const key = JSON.stringify([selected, [...nodeSet]]);
+  if (objectMeasurementCache?.project !== project ||
+      objectMeasurementCache.revision !== revision || objectMeasurementCache.key !== key) {
+    objectMeasurementCache = {
+      project, revision, key,
+      results: objectMeasurements(project, selectedFeatures(), nodeSet, {
+        lookup: featureById, coordinates: localPlanetCoordinates(project),
+      }),
+    };
+  }
+  return objectMeasurementCache.results;
+}
+function stopObjectMeasurement() {
+  measuringObjects = false;
+  objectMeasurementCache = null;
+}
+function toggleObjectMeasurement() {
+  closeMenu();
+  if (measuringObjects) {
+    stopObjectMeasurement();
+    return render();
+  }
+  if (!currentObjectMeasurements().length) {
+    objectMeasurementCache = null;
+    return notify('请选择可测量的对象或连续节点');
+  }
+  if (!['select', 'box'].includes(tool) || touchTools.pan)
+    setTool('select', false, { preserveSelection: true, deferRender: true });
+  measuringObjects = true;
+  render();
+}
+function objectMeasurementMarkup(renderScale) {
+  const results = currentObjectMeasurements();
+  if (!results.length) {
+    stopObjectMeasurement();
+    return '';
+  }
+  const rows = new Map();
+  const labels = results.map(({ feature, kind, value, point }) => {
+    const center = kind === 'administrative' ? renderedLabelCenter(featureById(feature)) || point : point;
+    const key = `${Math.round(center.x * renderScale)},${Math.round(center.y * renderScale)}`;
+    const row = rows.get(key) || 0;
+    rows.set(key, row + 1);
+    const area = kind === 'area' || kind === 'administrative';
+    return `<text data-measured-feature="${esc(feature)}" data-measurement-kind="${kind}" x="${center.x}" y="${center.y + (19 + row * 16) / renderScale}">${formatObjectMeasurement(value, area)}</text>`;
+  }).join('');
+  return `<g data-object-measurements pointer-events="none" text-anchor="middle" font-size="${13 / renderScale}" fill="#000" stroke="#fff" stroke-width="${3 / renderScale}" stroke-linejoin="round" paint-order="stroke">${labels}</g>`;
+}
+function objectMeasurementMenuItem() {
+  return {
+    label: objectMeasurementLabel(),
+    shortcut: shortcutLabel(settings(project).shortcuts.measureObjects),
+    action: toggleObjectMeasurement,
+  };
+}
 function measurementMarkup(projectPoint = null) {
   return [...completedMeasurements, ...(measurement ? [measurement] : [])]
     .map((item) => measurementItemMarkup(item, projectPoint)).join('');
@@ -5144,7 +5207,7 @@ function endDrag() {
         const hadNodes = nodeSet.size > 0;
         markNodes(null, []);
         const target = d.targetId ? featureById(d.targetId) : hit(d.start);
-        if (!target && !hadNodes) selected = [];
+        if (!target && (!hadNodes || measuringObjects)) selected = [];
         else if (target && !selected.includes(target.id)) {
           selected = [target.id];
           active = target.category;
@@ -6677,7 +6740,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (railwayUI.handleKey(e, config.shortcuts)) return;
   }
-  if (dialog || e.target.closest('.popup-menu')) return;
+  if (dialog || e.target.closest('.popup-menu') && !key('measureObjects')) return;
   if (advanced?.toolKey(e, config.shortcuts)) return;
   if (tool === 'measure' && !input &&
       (key('undoNode') || key('undo')) && measurement?.points.length) {
@@ -7167,6 +7230,7 @@ function runCommand(action) {
   if(action==='fill')return $('fillTool').click();
   if(action==='engineering')return engineeringUI?.begin();
   if(action==='measure')return toggleMeasurement();
+  if(action==='measureObjects')return toggleObjectMeasurement();
   if(action==='railwayDouble')return railwayUI?.begin('double');
   if(action==='railwayTurnout')return railwayUI?.reverseTurnout() || railwayUI?.begin('turnout');
   if(action==='railwayPlatform')return railwayUI?.begin('platform');
@@ -7417,6 +7481,7 @@ map.addEventListener('contextmenu', (e) => {
     selectReference(reference.id);
     return showMenu([{label:'裁剪图片…',disabled:reference.kind==='vector'||!!reference.svgMarkup||!!reference.projectionMesh,action:()=>runCommand('cropImage')},
       {label:'编辑图片',action:()=>selectReference(reference.id, { transform: true })},
+      objectMeasurementMenuItem(),
       {label:'删除图片',action:()=>runCommand('deleteFeature')}],e.clientX,e.clientY);
   }
   if (target && !selected.includes(target.id)) {
@@ -7427,6 +7492,7 @@ map.addEventListener('contextmenu', (e) => {
     return showMenu(
       arrangeContextMenu([
         {label:'插入节点',disabled:!nearestModifierNodeTarget('insert',q),action:()=>insertNodeAt(q)},
+        objectMeasurementMenuItem(),
         { label: '粘贴到当前图层', shortcut: 'Ctrl+V', action: () => nodeClipboardAction('v') },
         { label: '原位粘贴', shortcut: 'Ctrl+Alt+V', action: () => nodeClipboardAction('v', true) },
         { separator: true },
@@ -7438,7 +7504,12 @@ map.addEventListener('contextmenu', (e) => {
       e.clientY,
     );
   const f = target || featureById(selected[0]);
-  if (!f || !editable(f)) return;
+  if (!f) return;
+  if (!editable(f)) {
+    render();
+    panels();
+    return showMenu([objectMeasurementMenuItem()], e.clientX, e.clientY);
+  }
   active = f.category;
   nodeSelection = f.extensions?.svgSource ? null : nodeWindow(project, f).nearest(q, NODE_HIT_RADIUS_PX / scale())?.id || null;
   if (nodeSelection && !nodeSet.has(nodeSelection)) markNodes(f, [nodeSelection]);
@@ -7446,6 +7517,7 @@ map.addEventListener('contextmenu', (e) => {
   panels();
   const items = [
     {label:'自由变换…',action:()=>runCommand('freeTransform')},
+    objectMeasurementMenuItem(),
     ...(f.category === 'svg_text'
       ? [{ label: '转换为地名', action: () => edit(() => transferObjects(project, [f], 'label_suburb')) }]
       : []),
@@ -7662,6 +7734,7 @@ async function loadProject(data, { keepPlanetEdit = false, deferWelcome = false,
   upgradeSVGText(p);
   await migrateLegacyEmbeddedImages(p,{materialize:(reference,data)=>planetUI.materializeLocalSVG(reference,data)});
   project = p;
+  stopObjectMeasurement();
   planetFileName = diskName;
   if (mobile) {
     layerQuery = $('layerSearch').value = '';
@@ -8654,7 +8727,9 @@ const layerPicker = installLayerPicker({
     render();
   },
 });
-setupShell(runCommand, commandEnabled, () => settings(project).shortcuts, { mobile });
+setupShell(runCommand, commandEnabled, () => settings(project).shortcuts, {
+  mobile, objectMeasurementLabel,
+});
 advanced = installAdvanced({
   saveFile,
   refreshInspector: panels,
@@ -9295,10 +9370,12 @@ function installAndroidSelectionBar() {
           render();
         } })),
     };
+    const measureItem = { ...objectMeasurementMenuItem(), icon: editorToolIcon('measure') };
     if (referenceSelection) {
       const ref = mobileImageReference();
       if (ref && !mobileImageLocked(ref)) {
-        showMenu(transform.children, bounds.right - 196, bounds.top - transform.children.length * 44 - 12);
+        const available = [...transform.children, measureItem];
+        showMenu(available, bounds.right - 196, bounds.top - available.length * 44 - 12);
       }
       return;
     }
@@ -9310,6 +9387,7 @@ function installAndroidSelectionBar() {
         command === 'hole' ? features.length !== 1 || areas.length !== 1 : !commandEnabled(command),
       action: () => { sidebars.closeMobile(); runCommand(command);  },
     }));
+    commands.push(measureItem);
     if (!nodeMode) {
       commands.splice(1, 0, transform);
       const custom = features.length === 1 && isCustomObjectCategory(features[0].category);

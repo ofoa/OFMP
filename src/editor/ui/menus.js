@@ -73,7 +73,8 @@ export function showMenu(items, x, y) {
 document.addEventListener('pointerdown', (e) => {
   if (popup && !popup.contains(e.target) && !e.target.closest('.menu-bar')) closeMenu();
 });
-export function setupShell(run, enabled = () => true, shortcuts = () => null, { mobile = false } = {}) {
+export function setupShell(run, enabled = () => true, shortcuts = () => null,
+  { mobile = false, objectMeasurementLabel = () => '测量对象' } = {}) {
   if (!mobile) installWindowControls();
   const controls = document.createElement('link');
   controls.rel = 'stylesheet';
@@ -194,6 +195,7 @@ export function setupShell(run, enabled = () => true, shortcuts = () => null, { 
       '工具',
       [
         ['测量', 'measure'],
+        ['测量对象', 'measureObjects'],
         null,
         ['简化节点…', 'simplify', 'G'],
         ['平滑线形…', 'smooth', 'H'],
@@ -234,7 +236,7 @@ export function setupShell(run, enabled = () => true, shortcuts = () => null, { 
         entries.map((e) =>
           e
             ? {
-                label:
+                label: e[1] === 'measureObjects' ? objectMeasurementLabel() :
                   e[1] === 'grid' && document.querySelector('.planet-toolbar:not([hidden])')
                     ? '显示 / 隐藏经纬线'
                     : e[0],

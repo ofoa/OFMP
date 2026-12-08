@@ -19,6 +19,7 @@ export const COMMAND_SHORTCUTS = Object.freeze({
   deleteNode: ["ctrl+delete", "删除节点"],
   selectAll: ["ctrl+a", "全选"],
   fit: ["", "适合画布"],
+  measureObjects: ["ctrl+m", "测量对象"],
   zoomIn: ["ctrl+equal", "放大"],
   zoomOut: ["ctrl+minus", "缩小"],
   grid: ["ctrl+alt+g", "显示网格"],

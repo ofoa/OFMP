@@ -19,8 +19,8 @@ const cross = (a, b, c) =>
   (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
 const signedArea = (points) =>
   points.reduce((s, a, i) => {
-    const b = points[(i + 1) % points.length];
-    return s + a.x * b.y - b.x * a.y;
+    const b = points[(i + 1) % points.length], origin = points[0];
+    return s + (a.x - origin.x) * (b.y - origin.y) - (b.x - origin.x) * (a.y - origin.y);
   }, 0) / 2;
 function onSegment(q, a, b) {
   const length = distance(a, b);
@@ -493,6 +493,28 @@ export function administrativeLabelIndex(p) {
       byBoundary.get(r.b).push(places.get(r.a));
     }
   return { places, members, byBoundary, graphs };
+}
+export function closedAdministrativeRegions(p, places, lookup) {
+  const members = new Map(places.map(place => [place.id, new Set()]));
+  for (const { type, a, b } of p.relations)
+    if (type === ADMIN_RELATION) members.get(a)?.add(b);
+
+  const regions = new Map();
+  for (const [id, boundaries] of members) {
+    if (!boundaries.size) continue;
+    const lines = [...boundaries].map(lookup);
+    if (lines.some(line => !isAdministrativeBoundary(line, p))) continue;
+    const g = graph(p, lines);
+    if ([...g.adjacency.values()].some(links => links.length !== 2)) continue;
+    if (g.faces.reduce((count, face) => count + face.walk.length, 0) !== g.edges.length) continue;
+    if (g.faces.length) {
+      regions.set(id, g.faces.map(face => ({
+        points: face.points,
+        hole: faceDepth(g, face) % 2 === 1,
+      })));
+    }
+  }
+  return regions;
 }
 export function boundaryLabelGroups(
   p,

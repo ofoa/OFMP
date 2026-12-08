@@ -22,6 +22,7 @@ const files = [
   "tests/planet/reference-transform.test.mjs",
   "tests/planet/ground-transform.test.mjs",
   "tests/geometry/object-transform.test.mjs",
+  "tests/geometry/object-measurements.test.mjs",
   "tests/geometry/freehand.test.mjs",
   "tests/ui/editor-refinement.test.mjs",
   "tests/geometry/smooth-line.test.mjs",
