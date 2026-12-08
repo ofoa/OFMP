@@ -369,6 +369,11 @@ body.desktop-mac:not([data-fullscreen='true']) > header { padding-left: 88px; }
   user-select: none;
 }
 body:not(.planet-overview) #map { will-change: transform; transform-origin: top left; }
+#viewport.planet-local-edit { contain: paint; }
+#viewport.planet-local-edit #map {
+  overflow: hidden;
+  will-change: auto;
+}
 #scene,
 #overlay {
   pointer-events: none;

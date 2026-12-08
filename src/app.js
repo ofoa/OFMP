@@ -1207,9 +1207,10 @@ function transformPaintedView() {
     clearCameraTransform();
     return;
   }
-  if (mobile) {
-    // Keep the SVG viewport fixed during touch gestures. Scaling the entire
-    // SVG with CSS can expose unpainted WebView compositor tiles.
+  if (mobile || planetUI?.isEditing()) {
+    // Keep the viewport fixed while the worker builds the next scene.
+    // A CSS-transformed SVG can expose unpainted compositor tiles, particularly
+    // when a projected reference extends far beyond the local editing window.
     placeCameraView(view);
     return;
   }
