@@ -6,6 +6,7 @@ globalThis.crypto ??= webcrypto;
 import { createProject, addFeature } from '../../src/editor/model/model.js';
 import { findSnap, commitSnap } from '../../src/editor/geometry/geometry.js';
 import { roadDrawingPreview, continuationPreviewProject } from '../../src/smart-roads/ui/drawing-preview.js';
+import { saveObjectAsLayer } from '../../src/editor/model/project-layers.js';
 import {
   maintainAdministrativeBoundaries,
   setAdminRelation,
@@ -67,6 +68,17 @@ for (const id of ['rail', 'river', 'park', 'water', 'building'])
     assert.match(svg, /data-id=/);
     assert.match(svg, /data-smart-preview=/);
   });
+for (const [kind, paint] of [['custom_polygon', 'fill'], ['custom_line', 'stroke']])
+test('a saved ' + kind + ' layer paints its style while drawing and continuing', () => {
+  const p = createProject();
+  const points = [{ x: 20, y: 20 }, { x: 120, y: 20 }, { x: 120, y: 120 }];
+  const feature = addFeature(p, kind, points, { style: { color: '#ab1234', ...(kind === 'custom_line' ? { widthPx: 4 } : {}) } });
+  const { layer } = saveObjectAsLayer(p, feature, { group: '自定义', name: '自定义测试图层' });
+  const expected = new RegExp(paint + '="#ab1234"');
+  assert.match(roadDrawingPreview(p, layer.id, points, null, 2), expected);
+  const extension = [points.at(-1), { x: 20, y: 120 }];
+  assert.match(roadDrawingPreview(p, layer.id, extension, { id: feature.id }, 2), expected);
+});
 test('smart design nodes cannot share identity with an unrelated road after repeated endpoint drawing', () => {
   const p = createProject(),
     road = addFeature(p, 'primary', [

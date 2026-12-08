@@ -8,6 +8,7 @@ import { drawingProfilePreview, setDrawingProfilePreview } from '../model/profil
 import { appendContinuation } from '../model/continuation.js';
 import { smartMemberPart } from '../model/smart-member.js';
 import { restoreStyleContext, styleContext } from '../../editor/model/style-context.js';
+import { projectLayerDefinitions } from '../../editor/model/project-catalog.js';
 
 // A pointer gesture can invalidate the overlay more than once for the same
 // cursor position (selection/panel updates commonly schedule a second frame).
@@ -27,12 +28,13 @@ const previewKey = (active, points, continuation, scale, layoutScale, revision, 
     flushSmartDraftEnds,
   ]);
 
-function rendererExtensions(project) {
+function rendererExtensions(project, categories) {
   // Keep only settings read by the production road renderer. Planet atlases,
   // imported raster metadata and other large editor extensions never affect a
   // local road preview; cloning them on every pointermove was a needless
   // source of allocation and GC pauses.
   return {
+    customLayers: projectLayerDefinitions(project).filter(layer => categories.has(layer.id)),
     ...(project.extensions?.smartRoadModel === undefined ? {} : { smartRoadModel: project.extensions.smartRoadModel }),
     display: structuredClone(project.extensions?.display || {}),
     drawingDefaults: structuredClone(project.extensions?.drawingDefaults || {}),
@@ -77,10 +79,11 @@ export function continuationPreviewProject(project, source, active, drafted, atS
   // would make pointer-move previews expensive.  Omitting these extensions
   // made the transient scene choose different style/label/arrow rules from
   // the scene produced after the click.
-  preview.extensions = rendererExtensions(project);
+  const categories = new Set(preview.features.map((feature) => feature.category));
+  preview.extensions = rendererExtensions(project, categories);
   restoreStyleContext(preview,styleContext(project));
   preview.styles = Object.fromEntries(
-    [...new Set(preview.features.map((feature) => feature.category))]
+    [...categories]
       .map((id) => [id, structuredClone(project.styles?.[id])]),
   );
   preview.defaults = { [active]: structuredClone(project.defaults?.[active] || {}) };
@@ -131,7 +134,7 @@ export function roadDrawingPreview(project, active, points, continuation, scale,
     preview.extent = structuredClone(project.extent);
     // Ordinary and smart previews share the committed renderer settings while
     // retaining only the road being drawn in their transient geometry.
-    preview.extensions = rendererExtensions(project);
+    preview.extensions = rendererExtensions(project, new Set([active]));
     restoreStyleContext(preview,styleContext(project));
     preview.styles = { [active]: structuredClone(project.styles?.[active]) };
     preview.defaults = { [active]: structuredClone(project.defaults?.[active] || {}) };

@@ -237,6 +237,36 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
       await input.keyUp('Shift'); await input.keyUp('Control'); await wait();
       assert.deepEqual(await geometry(), finalGeometry);
     });
+    await check('saved custom layers use the regular drawing tools', async () => {
+      for (const [kind, places] of [
+        ['custom_line', [[350, 350], [475, 350], [475, 475]]],
+        ['custom_point', [[350, 350]]],
+        ['custom_text', [[350, 350]]],
+      ]) {
+        await load(`const {saveObjectAsLayer}=await import('./src/editor/model/project-layers.js');
+          const f=addFeature(p,'${kind}',[{x:100,y:100},{x:200,y:100}],{name:'原对象',
+            style:{color:'#ab1234',...('${kind}'==='custom_line'?{widthPx:4}:{})}});
+          window.testSavedLayer=saveObjectAsLayer(p,f,{group:'${kind === 'custom_text' ? '标记' : '自定义'}',name:'测试图层'}).layer.id;`);
+        const id = await run('testSavedLayer');
+        await choose(id);
+        await input.key('Tab');
+        await input.click(await at(...places[0]));
+        if (kind === 'custom_line') {
+          await input.click(await at(...places[1]));
+          await input.move(await at(...places[2])); await wait();
+          assert.ok(await run("!!document.querySelector('[data-smart-preview] [stroke=\"#ab1234\"]')"));
+          await input.key('Enter');
+        } else if (kind === 'custom_text') {
+          assert.ok(await run("document.activeElement.id==='mapLabelEditor'"));
+          await wc.debugger.sendCommand('Input.insertText', { text: '新增地名' });
+          await input.key('Enter');
+        }
+        await wait();
+        const features = (await state()).featureNodes.filter(f => f.category === id);
+        assert.equal(features.length, 2, kind);
+        if (kind === 'custom_text') assert.equal(features.at(-1).name, '新增地名');
+      }
+    });
     await check('drawing metrics follow the ordinary line and polygon previews', async () => {
       const readout = () => run("document.querySelector('[data-drawing-metrics] text:last-child')?.textContent ?? null");
       for (const [category, distance, bearing] of [
