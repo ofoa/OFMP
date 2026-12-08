@@ -267,6 +267,58 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
         if (kind === 'custom_text') assert.equal(features.at(-1).name, '新增地名');
       }
     });
+    await check('map text caret and selection use the displayed typography', async () => {
+      await load(`addFeature(p,'custom_text',[{x:520,y:400}],{name:'我方泛  ABC',
+        label:{sizePx:28,weight:700,fontFamily:'Georgia, sans-serif',fontStyle:'italic',lineSpacing:8}});`);
+      await input.click(await at(520, 400), { count: 2 });
+      const read = () => run(`(()=>{
+        const e=document.getElementById('mapLabelEditor'), svg=document.querySelector('#scene text[data-label]');
+        const styles=getComputedStyle(e), painted=getComputedStyle(svg), matrix=svg.getScreenCTM();
+        const rect=e.getBoundingClientRect(), svgSize=parseFloat(painted.fontSize)*Math.hypot(matrix.a,matrix.b);
+        return {focus:document.activeElement===e, font:styles.fontFamily, svgFont:painted.fontFamily,
+          size:parseFloat(styles.fontSize),svgSize,style:styles.fontStyle,svgStyle:painted.fontStyle,
+          lineHeight:parseFloat(styles.lineHeight),height:rect.height,svgWhitespace:painted.whiteSpace,
+          text:e.value, left:rect.left,right:rect.right,top:rect.top,bottom:rect.bottom};
+      })()`);
+      const before = await read();
+      assert.ok(before.focus);
+      assert.equal(before.font, before.svgFont);
+      assert.equal(before.style, before.svgStyle);
+      assert.equal(before.svgWhitespace, 'pre');
+      assert.ok(Math.abs(before.svgSize - before.size) < .5, JSON.stringify(before));
+      const position = await run(`(()=>{
+        const e=document.querySelector('#mapLabelEditor'),span=document.querySelector('#scene text[data-label] tspan');
+        const q=span.getEndPositionOfChar(1).matrixTransform(span.getScreenCTM());
+        const rect=e.getBoundingClientRect();
+        return{x:q.x,y:(rect.top+rect.bottom)/2};
+      })()`);
+      await input.click(position);
+      assert.equal(await run('document.getElementById("mapLabelEditor").selectionStart'), 2);
+      await input.keyDown('Shift'); await input.key('ArrowLeft'); await input.keyUp('Shift');
+      assert.deepEqual(await run(`(()=>{const e=document.getElementById('mapLabelEditor');return[e.selectionStart,e.selectionEnd]})()`), [1, 2]);
+      await shot('map-text-selection-aligned', '#mapLabelEditorWrap', 22);
+      await wc.debugger.sendCommand('Input.insertText', { text: '法' });
+      await input.key('Enter'); await wait();
+      assert.equal((await state()).featureNodes.find(f => f.category === 'custom_text').name, '我法泛  ABC');
+
+      const multiline = '上行\n下行文字';
+      await load(`const {saveObjectAsLayer}=await import('./src/editor/model/project-layers.js');
+        const f=addFeature(p,'custom_text',[{x:520,y:400}],{name:${JSON.stringify(multiline)},
+          label:{sizePx:24,weight:700,lineSpacing:12,angle:25}});
+        saveObjectAsLayer(p,f,{group:'标记',name:'旋转文字图层'});`);
+      await input.click(await at(520, 400), { count: 2 });
+      const secondLine = await run(`(()=>{
+        const e=document.getElementById('mapLabelEditor');
+        const span=document.querySelectorAll('#scene text[data-label] tspan')[1];
+        const q=span.getEndPositionOfChar(1).matrixTransform(span.getScreenCTM());
+        return {x:q.x,y:q.y,active:document.activeElement===e,lineHeight:parseFloat(getComputedStyle(e).lineHeight)};
+      })()`);
+      assert.ok(secondLine.active);
+      assert.ok(Math.abs(secondLine.lineHeight - 36) < .5);
+      await input.click({ x: secondLine.x, y: secondLine.y });
+      assert.equal(await run('document.getElementById("mapLabelEditor").selectionStart'), 5);
+      await input.key('Escape');
+    });
     await check('drawing metrics follow the ordinary line and polygon previews', async () => {
       const readout = () => run("document.querySelector('[data-drawing-metrics] text:last-child')?.textContent ?? null");
       for (const [category, distance, bearing] of [
@@ -311,7 +363,11 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     await check('new place text Escape saves the entered name and exits drawing',async()=>{
       await load();await choose('label_suburb');await input.key('Tab');
       await input.click(await at(450,350));await wait();
+      const editor = () => run(`(()=>{const e=document.getElementById('mapLabelEditor');const r=e.getBoundingClientRect();return{active:document.activeElement?.id,hidden:e.hidden,value:e.value,rect:r.toJSON()}})()`);
+      const placed = await editor();
+      assert.equal(placed.active, 'mapLabelEditor', JSON.stringify({ placed, state: await state() }));
       await wc.debugger.sendCommand('Input.insertText',{text:'保存的地名'});
+      assert.equal((await editor()).value, '保存的地名');
       await input.key('Escape');await wait();
       const s=await state();assert.equal(s.featureCount,1,JSON.stringify(s));
       assert.equal(s.featureNodes[0].name,'保存的地名');assert.equal(s.tool,'select');

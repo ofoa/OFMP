@@ -229,8 +229,6 @@ import { createStyleArchive, readStyleFile, loadStylePreset } from './editor/mod
 import { isTextCategory as isLabelCategoryId, isTextFeature as isLabelFeature, objectType } from './editor/model/catalog.js';
 import { initI18n, defaultMapName, locale, t } from './editor/ui/i18n.js';
 initI18n();
-const labelType = (place) =>
-  LABEL_TYPES.find((item) => item.id === place) || LABEL_TYPES.find((item) => item.id === LABEL_DEFAULT_PLACE);
 const $ = (id) => document.getElementById(id),
   map = $('map'),
   NS = 'http://www.w3.org/2000/svg';
@@ -961,7 +959,10 @@ function syncLabelPreview(name) {
     frame = document.querySelector(`[data-label-selection="${CSS.escape(labelEditor.id)}"]`);
   if (!point) return;
   const layout = styleLayoutScale(project, scale(), zoomLevels.layoutScale, revision);
-  const metrics = labelMetrics({ ...feature, name }, scale(), resolvedTextStyle(project, feature, osmZoom(layout)));
+  const style = resolvedTextStyle(project, feature, osmZoom(layout));
+  // A native textarea indexes the authored lines. Keep the SVG feedback on
+  // those same lines while editing, including when the saved style wraps text.
+  const metrics = labelMetrics({ ...feature, name }, scale(), { ...style, wrapWidthPx: 0 });
   if (frame) {
     const center = renderedLabelCenter(feature) || point;
     frame.setAttribute('x', center.x - metrics.boxWidth / 2);
@@ -971,6 +972,7 @@ function syncLabelPreview(name) {
   }
   const selector = `[data-label="${CSS.escape(labelEditor.id)}"]`;
   document.querySelectorAll(`text${selector}`).forEach((element) => {
+    element.classList.add('map-label-editing-text');
     const textPath = element.querySelector('textPath');
     if (textPath) textPath.textContent = name;
     else {
@@ -986,22 +988,6 @@ function syncLabelPreview(name) {
       }));
     }
   });
-  syncLabelEditorSurface();
-}
-function syncLabelEditorSurface() {
-  if (!labelEditor) return;
-  const frame = document.querySelector(`[data-label-selection="${CSS.escape(labelEditor.id)}"]`),
-    wrap = $('mapLabelEditorWrap'), input = $('mapLabelEditor');
-  if (!frame || !wrap || !input) return;
-  const rect = frame.getBoundingClientRect();
-  if (!(rect.width > 0) || !(rect.height > 0)) return;
-  // The HTML input covers the normal selection frame only to provide native
-  // caret and drag selection. The SVG label remains the sole visible text.
-  wrap.style.width = `${rect.width}px`;
-  wrap.style.height = `${rect.height}px`;
-  input.style.width = '100%';
-  input.style.maxWidth = 'none';
-  input.style.height = '100%';
 }
 function positionLabelEditor() {
   const input = $('mapLabelEditor'),
@@ -1040,20 +1026,27 @@ function positionLabelEditor() {
   else toggle.style.pointerEvents = 'auto';
   toggle.dataset.nameGeneratorTarget = editing ? 'mapLabelEditor' : 'featureName';
   if (!editing) return;
-  const labelStyle = feature.label || labelType(feature.properties?.place);
-  input.style.fontSize = (labelStyle.sizePx || 14) + 'px';
-  input.style.fontWeight = labelStyle.weight || 500;
-  // The final SVG label supplies the visible glyphs while editing. Keep only
-  // the caret from this transparent input so the editor cannot become a
-  // second, differently styled text box.
-  input.style.color = 'transparent';
-  input.style.fontFamily = 'Segoe UI, Microsoft YaHei, sans-serif';
-  input.style.transform = `rotate(${labelStyle.angle || 0}deg)`;
-  // Use the same bounds as the SVG selection frame.  The editor is an input,
-  // so it must never grow into a second, unrelated text-box design.
-  input.style.width = '100%';
-  input.style.maxWidth = 'none';
-  input.style.height = '100%';
+  const layout = styleLayoutScale(project, scale(), zoomLevels.layoutScale, revision);
+  const metrics = labelMetrics({ ...feature, name: input.value }, scale(),
+    { ...resolvedTextStyle(project, feature, osmZoom(layout)), wrapWidthPx: 0 });
+  const label = renderedLabels($('scene'), feature.id).find(node => node.localName === 'text');
+  const paint = label && getComputedStyle(label), matrix = label?.getScreenCTM();
+  const svgScale = matrix ? Math.hypot(matrix.a, matrix.b) : 0;
+  const fontSize = (paint && parseFloat(paint.fontSize) * svgScale) || metrics.sizePx;
+  const lineHeight = metrics.lineHeightPx * fontSize / metrics.sizePx;
+  const glyphWidth = label && svgScale
+    ? Math.max(0, ...Array.from(label.querySelectorAll('tspan'), span => span.getComputedTextLength())) * svgScale
+    : 0;
+  input.style.fontSize = `${fontSize}px`;
+  input.style.fontWeight = paint?.fontWeight || metrics.style.weight || 500;
+  input.style.fontStyle = paint?.fontStyle || metrics.style.fontStyle || 'normal';
+  input.style.fontFamily = paint?.fontFamily || metrics.style.fontFamily || 'Noto Sans CJK SC, Segoe UI, Microsoft YaHei, sans-serif';
+  input.style.letterSpacing = paint?.letterSpacing || 'normal';
+  const angle = matrix ? Math.atan2(matrix.b, matrix.a) * 180 / Math.PI : Number(metrics.style.angle) || 0;
+  input.style.transform = `translate(-50%, -50%) rotate(${angle}deg)`;
+  input.style.lineHeight = `${lineHeight}px`;
+  input.style.width = `${Math.max(rect.width, glyphWidth + 2)}px`;
+  input.style.height = `${lineHeight * metrics.lines.length}px`;
 }
 function finishLabelEditor(cancel = false) {
   if (!labelEditor) return;
@@ -1069,6 +1062,8 @@ function finishLabelEditor(cancel = false) {
   input.hidden = true;
   $('mapLabelGeneratorToggle').hidden = true;
   document.body.removeAttribute('data-editing-label');
+  document.querySelectorAll('.map-label-editing-text')
+    .forEach(element => element.classList.remove('map-label-editing-text'));
   // If the map editor is ended from Enter, Escape, blur, or a tool switch,
   // close any generator still targeting its now-hidden input. The generator's
   // close callback is safe here because this session has already been cleared.
@@ -1104,7 +1099,7 @@ function beginLabelEditor(feature, created = false, { deferRender = false } = {}
   // syncLabelPreview() to update.
   if (!deferRender) {
     render();
-    if (created) syncLabelPreview(input.value);
+    syncLabelPreview(input.value);
     positionLabelEditor();
   }
   queueMicrotask(() => {
@@ -2237,7 +2232,7 @@ function renderEditorOverlays(renderScale) {
   lines.push(fillUI?.overlay()||'');
   updateEditorOverlay(lines.join(''));
   refreshEngineeringOverlay();
-  if (labelEditor && $('mapLabelEditor').value !== labelEditor.initialValue)
+  if (labelEditor)
     syncLabelPreview($('mapLabelEditor').value);
   positionLabelEditor();
 }

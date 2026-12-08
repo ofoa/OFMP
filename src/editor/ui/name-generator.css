@@ -48,12 +48,13 @@
   min-width: 0;
 }
 .map-label-editor {
+  position: absolute;
+  top: 50%;
+  left: 50%;
   box-sizing: border-box;
   min-width: 0;
-  width: 100% !important;
-  max-width: none !important;
+  max-width: none;
   min-height: 0;
-  height: 100% !important;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -66,7 +67,7 @@
   caret-color: #273832;
   font: 600 14px/1.25 "Segoe UI", "Microsoft YaHei", sans-serif;
   text-align: center;
-  white-space: pre-wrap;
+  white-space: pre;
   overflow: hidden;
   resize: none;
   box-shadow: none !important;
@@ -85,6 +86,7 @@
    transparent input supplies the caret and keyboard editing without creating
    a second visual text box or hiding other labels. */
 body[data-editing-label] [data-label-selection] { display: block; }
+body[data-editing-label] .map-label-editing-text { white-space: pre; }
 body[data-editing-label] [data-label] { visibility: visible; }
 /* The map editor is the single editing surface for a place name.  The
    inspector keeps its object controls, but showing its duplicate name field
