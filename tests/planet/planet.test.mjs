@@ -10,7 +10,7 @@ import { placementBox, importMap, cropMap, selectionBox } from "../../src/planet
 import { referenceVisible, referenceOpacity } from "../../src/editor/model/reference-layer.js";
 import { addBridgeSpan } from "../../src/editor/geometry/bridges.js";
 import { drawing, exportSVG } from "../../src/editor/render/render.js";
-import { archivePlanetEdits, planetWindow, planetAtlasSummary, replacePlanetArea } from "../../src/planet/atlas.js";
+import { archivePlanetEdits, planetVectorData, planetWindow, planetAtlasSummary, replacePlanetArea } from "../../src/planet/atlas.js";
 import { deriveSmartProject } from "../../src/smart-roads/model/derived-project.js";
 import { detachRoadPart } from "../../src/smart-roads/model/detach-part.js";
 
@@ -20,6 +20,25 @@ import { referencePoint } from '../../src/editor/geometry/reference-transform.js
 import { connectPaths } from '../../src/editor/geometry/connect-paths.js';
 import { recordScatterCoverage, scatterCoverage } from '../../src/editor/scatter/built-up.js';
 import { contains } from '../../src/editor/fill/geometry.js';
+
+test('legacy atlas parking markers render without losing their position', () => {
+  const planet = createPlanet();
+  const point = projectCoordinate(0, 0, planet.extensions.planet);
+  const marker = addFeature(planet, 'custom_point', [point]);
+  archivePlanetEdits(planet);
+  const record = planet.extensions.planetAtlas.features[marker.id];
+  record.category = 'parking_point';
+  const node = record.nodes[0];
+  const position = [...planet.extensions.planetAtlas.nodes[node]];
+
+  const restored = validateProject(JSON.parse(JSON.stringify(planet)), { tolerant: true });
+  const box = { x: point.x - 100, y: point.y - 100, w: 200, h: 200 };
+  const tile = planetVectorData(restored, box, { projection: restored.extensions.planet, layoutScale: 10 });
+  const rendered = tile.extensions.planetAtlas.features[marker.id];
+  assert.equal(rendered.category, 'custom_point');
+  assert.equal(rendered.extensions.retiredFacility, 'parking_point');
+  assert.deepEqual(tile.extensions.planetAtlas.nodes[node], position);
+});
 
 test('facility coverage survives dateline import, overlapping local edits, reset and extraction', () => {
   const globe = createPlanet(), source = createProject(), body = globe.extensions.planet;

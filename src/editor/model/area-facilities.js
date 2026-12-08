@@ -53,18 +53,23 @@ export function migrateFacilityStyleBundle(input) {
   return bundle;
 }
 export function migrateAreaFacilities(project) {
-  for (const f of project.features) {
-    if (POINT_ALIASES[f.category]) f.category = POINT_ALIASES[f.category];
-    const area = RETIRED_FACILITIES[f.category];
-    if (!area) continue;
-    const old = f.category;
-    // A historical marker has no surveyed outline. Preserve its exact position
-    // and appearance as a custom point; never invent a polygon or erase data.
-    f.style = {
-      ...(project.styles?.[old] || mapSymbolAppearance(old, project.styles?.[area]?.areaIcon?.color || '#666666')),
-      ...f.style,
-    };
-    f.extensions = { ...f.extensions, retiredFacility: old };
-    f.category = 'custom_point';
+  const archived = project.extensions?.planetAtlas?.features;
+  for (const records of [project.features, archived || {}]) {
+    for (const id in records) {
+      const f = records[id];
+      if (!f) continue;
+      if (POINT_ALIASES[f.category]) f.category = POINT_ALIASES[f.category];
+      const area = RETIRED_FACILITIES[f.category];
+      if (!area) continue;
+      const old = f.category;
+      // A historical marker has no surveyed outline. Preserve its exact position
+      // and appearance as a custom point; never invent a polygon or erase data.
+      f.style = {
+        ...(project.styles?.[old] || mapSymbolAppearance(old, project.styles?.[area]?.areaIcon?.color || '#666666')),
+        ...f.style,
+      };
+      f.extensions = { ...f.extensions, retiredFacility: old };
+      f.category = 'custom_point';
+    }
   }
 }
