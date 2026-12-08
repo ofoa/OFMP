@@ -9,6 +9,7 @@ import {
 } from "./raster-geography.js";
 import { geographicCoordinate, projectCoordinate, planetExtent } from "./coordinates.js";
 import { polarMode } from './polar.js';
+import { RasterDetailCache, rasterUVBounds } from '../editor/render/raster-detail.js';
 
 // One source texture per image; the camera only changes uniforms. In particular
 // no canvas rasterization, PNG encoding, image decode or texture allocation is
@@ -19,6 +20,8 @@ void main(){screen=position.xy;gl_Position=vec4(position.xy,0.,1.);}`;
 const fragment = `precision highp float;
 varying vec2 screen;
 uniform sampler2D sourceImage;
+uniform sampler2D detailImage;
+uniform vec4 detailUV;
 uniform sampler2D cutoutMasks;
 uniform int cutoutCount;
 uniform int globeMode,sourceKind,targetKind;
@@ -30,6 +33,7 @@ uniform vec4 anchorTrig;
 uniform float flattening,alpha,sourceRadius,sourceE,sourceMeridian,sourceSign,sourceSouth;
 uniform float targetRadius,targetE,targetMeridian,targetSign;
 uniform float sourceLongitudeCenter;
+uniform vec2 sourceOffset;
 uniform vec2 sourceOrigin,viewCenter,viewSize,uvCenter;
 uniform vec4 sourceMatrix,crop;
 uniform bool direct;
@@ -58,6 +62,16 @@ vec2 sourcePoint(vec2 g){
  float lon=(g.x-sourceMeridian)*PI/180.,lat=g.y*PI/180.;
  if(sourceKind==0)return g;
  if(sourceKind==1){float s=sin(lat);return vec2(sourceRadius*lon,sourceRadius*log(tan(PI/4.+clamp(lat,-1.57079631,1.57079631)/2.)*pow((1.-sourceE*s)/(1.+sourceE*s),sourceE/2.)));}
+ if(sourceKind==4){
+  float theta=lat;
+  if(abs(lat)>1.57079)theta=sign(lat)*PI/2.;
+  else for(int i=0;i<16;i++){
+   float step=(2.*theta+sin(2.*theta)-PI*sin(lat))/max(.000001,2.+2.*cos(2.*theta));
+   theta-=step;
+   if(abs(step)<.000001)break;
+  }
+  return sourceOffset+sourceRadius*vec2(2.82842712474619/PI*lon*cos(theta),1.414213562373095*sin(theta));
+ }
  if(sourceKind==3){
   float e2=.00669437999014,ep2=e2/(1.-e2),s=sin(lat),c=cos(lat),t=tan(lat),N=sourceRadius/sqrt(1.-e2*s*s),T=t*t,C=ep2*c*c,A=c*lon;
   float A2=A*A,A3=A2*A,A4=A2*A2,A5=A4*A,A6=A4*A2;
@@ -122,7 +136,7 @@ void main(){
   }
   // A Mercator delta is singular at a polar camera anchor. Use the absolute
   // projection there; the texture bounds then exclude its unsupported poles.
-  if((globeMode==1||anchored)&&sourceKind!=3&&!(sourceKind==1&&abs(anchorGeo.y)>1.5)){vec2 q=sourceDelta(geoDelta);uv=uvCenter+vec2(dot(sourceMatrix.xy,q),dot(sourceMatrix.zw,q));}
+  if((globeMode==1||anchored)&&sourceKind<3&&!(sourceKind==1&&abs(anchorGeo.y)>1.5)){vec2 q=sourceDelta(geoDelta);uv=uvCenter+vec2(dot(sourceMatrix.xy,q),dot(sourceMatrix.zw,q));}
   else{vec2 q=sourcePoint(g)-sourceOrigin;uv=vec2(dot(sourceMatrix.xy,q),dot(sourceMatrix.zw,q));}
  }
  for(int i=0;i<cutoutCount;i++){
@@ -135,6 +149,10 @@ void main(){
  if(!(uv.x>=0.&&uv.y>=0.&&uv.x<=1.&&uv.y<=1.))discard;
  uv=crop.xy+uv*crop.zw;
  vec4 color=texture2D(sourceImage,vec2(uv.x,1.-uv.y));
+ if(detailUV.z>0.&&all(greaterThanEqual(uv,detailUV.xy))&&all(lessThanEqual(uv,detailUV.xy+detailUV.zw))){
+  vec2 detail=(uv-detailUV.xy)/detailUV.zw;
+  color=texture2D(detailImage,vec2(detail.x,1.-detail.y));
+ }
  // Interpolate associated sRGB texels, then recover the straight color.
  // Decoding associated RGB as sRGB before division darkens translucent white
  // halos. UNPACK_PREMULTIPLY_ALPHA cannot fix an ImageBitmap after decoding.
@@ -155,6 +173,8 @@ void main() {
 }`;
 const meshFragment = `
 uniform sampler2D sourceImage, cutoutMasks, sourceMasks;
+uniform sampler2D detailImage;
+uniform vec4 detailUV;
 uniform vec3 viewer;
 uniform vec4 crop;
 uniform int cutoutCount, sourceMaskCount;
@@ -192,6 +212,10 @@ void main() {
   }
   vec2 uv = crop.xy + imageUV * crop.zw;
   vec4 c = texture2D(sourceImage, vec2(uv.x, 1.-uv.y));
+  if(detailUV.z>0.&&all(greaterThanEqual(uv,detailUV.xy))&&all(lessThanEqual(uv,detailUV.xy+detailUV.zw))){
+    vec2 detail=(uv-detailUV.xy)/detailUV.zw;
+    c=texture2D(detailImage,vec2(detail.x,1.-detail.y));
+  }
   vec3 straight = c.a > 0. ? c.rgb/c.a : vec3(0.);
   gl_FragColor = vec4(sRGBTransferEOTF(vec4(straight,1.)).rgb,c.a*alpha);
   #include <colorspace_fragment>
@@ -213,6 +237,28 @@ function rasterMeshGeometry(reference) {
   geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(points.length * 3), 3));
   geometry.setIndex(indices);
   return geometry;
+}
+
+function meshViewUV(geometry, pointAt) {
+  const { uv } = geometry.attributes, indices = geometry.index.array;
+  const screen = Array.from({ length: uv.count }, (_, index) => pointAt(index));
+  const points = [];
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) {
+    for (let i = 0; i < indices.length; i += 3) {
+      const ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
+      const a = screen[ia], b = screen[ib], c = screen[ic];
+      if (!a || !b || !c) continue;
+      const dx = x - a.x, dy = y - a.y, bx = b.x - a.x, by = b.y - a.y,
+        cx = c.x - a.x, cy = c.y - a.y, determinant = bx * cy - by * cx;
+      if (!determinant) continue;
+      const u = (dx * cy - dy * cx) / determinant, v = (bx * dy - by * dx) / determinant;
+      if (u < 0 || v < 0 || u + v > 1) continue;
+      points.push({ x: uv.getX(ia) * (1 - u - v) + uv.getX(ib) * u + uv.getX(ic) * v,
+        y: uv.getY(ia) * (1 - u - v) + uv.getY(ib) * u + uv.getY(ic) * v });
+      break;
+    }
+  }
+  return points;
 }
 
 function rasterSourceMasks(masks) {
@@ -294,7 +340,7 @@ export class RasterTextureStore {
 }
 
 export class GeographicRasterScene {
-  constructor(renderer, store = new RasterTextureStore()) {
+  constructor(renderer, store = new RasterTextureStore(), redraw = null) {
     this.renderer = renderer;
     this.store = store;
     this.scene = new THREE.Scene();
@@ -305,8 +351,12 @@ export class GeographicRasterScene {
     this.token = 0;
     this.frameCache = new WeakMap();
     this.textures = new Map();
+    this.redraw = redraw;
+    this.details = redraw && new RasterDetailCache(redraw);
   }
   release(layer) {
+    layer.disposed = true;
+    layer.detailTexture?.dispose();
     const entry = this.textures.get(layer.data);
     if (entry && !--entry.users) {
       entry.texture.dispose();
@@ -328,7 +378,7 @@ export class GeographicRasterScene {
     const sources = new Map(
       layers.map((item) => [
         item.id,
-        item.image || item.reference?.geo?.sourceData || item.reference?.data,
+        this.overviewData(item),
       ]),
     );
     for (const [id, layer] of this.layers)
@@ -336,6 +386,14 @@ export class GeographicRasterScene {
         this.release(layer);
         this.layers.delete(id);
       }
+    this.retainDetails();
+  }
+  overviewData(item) {
+    const ref = item.reference;
+    return item.image || ref?.geo?.sourceData || (this.details && ref?.previewData) || ref?.data;
+  }
+  retainDetails() {
+    this.details?.retain(new Set([...this.layers.values()].map(layer => layer.detailSource?.key).filter(Boolean)));
   }
   async setLayers(layers, planet) {
     const token = ++this.token,
@@ -347,8 +405,7 @@ export class GeographicRasterScene {
       }
     for (const [index, item] of layers.entries()) {
       let layer = this.layers.get(item.id);
-      const data =
-        item.image || item.reference?.geo?.sourceData || item.reference?.data;
+      const data = this.overviewData(item);
       if (!data) continue;
       const mapped = !!item.reference?.groundTransformed;
       if (!layer || layer.data !== data || layer.mapped !== mapped) {
@@ -388,6 +445,7 @@ export class GeographicRasterScene {
           depthTest: false, depthWrite: false,
           uniforms: {
             sourceImage: { value: texture }, alpha: { value: 1 },
+            detailImage: { value: null }, detailUV: { value: new THREE.Vector4() },
             cutoutMasks: { value: null }, cutoutCount: { value: 0 },
             crop: { value: new THREE.Vector4(0, 0, 1, 1) },
             globe: { value: false }, polarRadius: { value: 1 },
@@ -403,6 +461,7 @@ export class GeographicRasterScene {
           depthWrite: false,
           uniforms: {
             sourceImage: { value: texture },
+            detailImage: { value: null }, detailUV: { value: new THREE.Vector4() },
             cutoutMasks: { value: null },
             cutoutCount: { value: 0 },
             globeMode: { value: 0 },
@@ -430,6 +489,7 @@ export class GeographicRasterScene {
             targetMeridian: { value: 0 },
             targetSign: { value: 1 },
             sourceOrigin: { value: new THREE.Vector2() },
+            sourceOffset: { value: new THREE.Vector2() },
             sourceMatrix: { value: new THREE.Vector4() },
             crop: { value: new THREE.Vector4(0, 0, 1, 1) },
             viewCenter: { value: new THREE.Vector2() },
@@ -469,6 +529,8 @@ export class GeographicRasterScene {
         });
       layer.mesh.renderOrder = index;
       layer.mesh.visible = item.visible !== false;
+      layer.id = item.id;
+      layer.detailSource = item.reference && layer.mesh.visible ? this.details?.source(item.reference) : null;
       layer.mesh.material.uniforms.alpha.value = item.opacity ?? 1;
       const f = layer.frame,
         u = layer.mesh.material.uniforms;
@@ -514,9 +576,48 @@ export class GeographicRasterScene {
       u.sourceSign.value = f.sign || 1;
       u.sourceSouth.value = f.south ? 10000000 : 0;
       u.sourceOrigin.value.set(f.origin.x, f.origin.y);
+      u.sourceOffset.value.set(f.east || 0, f.north || 0);
       u.sourceMatrix.value.fromArray(f.matrix);
     }
+    this.retainDetails();
   }
+
+  updateDetail(layer, points, width, height) {
+    if (!layer.detailSource || points.length < 2) return;
+    const crop = layer.frame.crop || { x: 0, y: 0, w: 1, h: 1 };
+    const bounds = rasterUVBounds(points.map(point => ({ x: crop.x + point.x * crop.w, y: crop.y + point.y * crop.h })));
+    this.showDetail(layer, this.details.request(layer.id, layer.detailSource, bounds, width, height));
+  }
+
+  showDetail(layer, entry) {
+    if (layer.detailEntry === entry) return;
+    layer.detailEntry = entry;
+    const uniforms = layer.mesh.material.uniforms;
+    if (!entry) {
+      uniforms.detailUV.value.set(0, 0, 0, 0);
+      layer.detailTexture?.dispose();
+      layer.detailTexture = null;
+      uniforms.detailImage.value = null;
+      return;
+    }
+    const image = new Image();
+    image.src = entry.url;
+    image.decode().then(() => {
+      if (layer.disposed || layer.detailEntry !== entry) return;
+      layer.detailTexture?.dispose();
+      const texture = new THREE.Texture(image);
+      texture.colorSpace = THREE.NoColorSpace;
+      texture.premultiplyAlpha = true;
+      texture.generateMipmaps = false;
+      texture.minFilter = texture.magFilter = THREE.LinearFilter;
+      texture.needsUpdate = true;
+      uniforms.detailImage.value = layer.detailTexture = texture;
+      const { u, v, du, dv } = entry.window;
+      uniforms.detailUV.value.set(u, v, du, dv);
+      this.redraw();
+    }).catch(() => {});
+  }
+
   updateFlat(view, planet) {
     const target = projectedRasterFrame(planet, view),
       center = geographicCoordinate(
@@ -524,6 +625,7 @@ export class GeographicRasterScene {
         planet,
       ),
       q = sourceCoordinate(center.longitude, center.latitude, target);
+    let samples;
     for (const layer of this.layers.values()) {
       if (layer.mapped) {
         const u = layer.mesh.material.uniforms, positions = layer.mesh.geometry.attributes.position;
@@ -544,6 +646,9 @@ export class GeographicRasterScene {
         layer.mesh.matrixWorldNeedsUpdate = true;
         layer.mesh.matrixAutoUpdate = false;
         u.globe.value = false;
+        if (layer.detailSource) this.updateDetail(layer, meshViewUV(layer.mesh.geometry,
+          i => ({ x: positions.getX(i), y: positions.getY(i) })),
+        this.renderer.domElement.width, this.renderer.domElement.height);
         continue;
       }
       const f = layer.frame,
@@ -569,6 +674,12 @@ export class GeographicRasterScene {
       u.anchorGeo.value.set(lon,lat);
       u.anchorTrig.value.set(Math.sin(lat),Math.cos(lat),Math.sin(lon-meridian),Math.cos(lon-meridian));
       u.uvCenter.value.set(uv.x, uv.y);
+      if (layer.detailSource) {
+        samples ??= [0, 0.5, 1].flatMap(x => [0, 0.5, 1].map(y =>
+          geographicCoordinate({ x: view.x + x * view.w, y: view.y + y * view.h }, planet)));
+        this.updateDetail(layer, samples.map(p => imageUV(f, p.longitude, p.latitude)),
+          this.renderer.domElement.width, this.renderer.domElement.height);
+      }
     }
   }
   updateGlobe(globe) {
@@ -590,6 +701,8 @@ export class GeographicRasterScene {
         origin.y / (1 - f) - anchor.y,
         origin.z - anchor.z,
       );
+    let samples;
+    const rect = globe.frameRect || this.renderer.domElement.getBoundingClientRect();
     for (const layer of this.layers.values()) {
       if (layer.mapped) {
         const u = layer.mesh.material.uniforms, positions = layer.mesh.geometry.attributes.position;
@@ -610,6 +723,10 @@ export class GeographicRasterScene {
         u.globe.value = true;
         u.polarRadius.value = 1 - f;
         u.viewer.value.copy(origin);
+        if (layer.detailSource) this.updateDetail(layer, meshViewUV(layer.mesh.geometry, i => {
+          const geo = points[i], screen = globe.projectSurface({ longitude: geo[0] / 1e8, latitude: geo[1] / 1e8 });
+          return screen && { x: screen.x / rect.width * 2 - 1, y: 1 - screen.y / rect.height * 2 };
+        }), this.renderer.domElement.width, this.renderer.domElement.height);
         continue;
       }
       const u = layer.mesh.material.uniforms,
@@ -637,6 +754,12 @@ export class GeographicRasterScene {
         Math.abs(frame.matrix[1]) + Math.abs(frame.matrix[2]) < 1e-15 &&
         Math.abs(1 / frame.matrix[0]) >=
           (frame.kind === 0 ? 359.99 : 2 * Math.PI * frame.radius * 0.99999);
+      if (layer.detailSource) {
+        samples ??= [0, 0.5, 1].flatMap(x => [0, 0.5, 1].map(y =>
+          globe.pick({ clientX: rect.left + rect.width * x, clientY: rect.top + rect.height * y }, rect))).filter(Boolean);
+        this.updateDetail(layer, samples.map(p => imageUV(frame, p.longitude, p.latitude)),
+          this.renderer.domElement.width, this.renderer.domElement.height);
+      }
     }
   }
   render() {
@@ -651,6 +774,7 @@ export class GeographicRasterScene {
     ++this.token;
     for (const layer of this.layers.values()) this.release(layer);
     this.layers.clear();
+    this.details?.clear();
     this.geometry.dispose();
   }
 }

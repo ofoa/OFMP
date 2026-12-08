@@ -1,5 +1,6 @@
 import { parseSVG, sanitizeSVG } from "../editor/import/import.js";
 import { referenceMarkup } from "../editor/render/reference.js";
+import { referenceCropBounds } from './svg-reference-crop.js';
 import {
   referenceAxes,
   referenceCorners,
@@ -30,13 +31,11 @@ export async function prepareCropReferences(
   for (let index = 0; index < candidates.length; index++) {
     const ref = candidates[index];
     if (ref.projectionMesh) {
-      const x = Math.max(box.x, ref.x),
-        y = Math.max(box.y, ref.y),
-        w = Math.min(box.x + box.w, ref.x + ref.width) - x,
-        h = Math.min(box.y + box.h, ref.y + ref.height) - y;
-      if (w <= 0 || h <= 0) continue;
+      const bounds = referenceCropBounds(ref, box);
+      if (!bounds) continue;
+      const { x, y, w, h } = bounds;
       if (materialize) {
-        const data = await materialize(ref, {
+        const materialized = await materialize(ref, {
             x,
             y,
             w,
@@ -45,7 +44,6 @@ export async function prepareCropReferences(
           }),
           next = {
             ...ref,
-            data,
             x,
             y,
             width: w,
@@ -65,6 +63,8 @@ export async function prepareCropReferences(
           "geographicCutouts",
           "crop",
           "previewData",
+          "rasterData",
+          "rasterSource",
           "svgMarkup",
           "svgSignature",
           "geo",
@@ -73,6 +73,7 @@ export async function prepareCropReferences(
           "planetHeight",
         ])
           delete next[key];
+        Object.assign(next, materialized);
         references.push(next);
         await update(
           15 + (40 * (index + 1)) / candidates.length,
@@ -114,6 +115,8 @@ export async function prepareCropReferences(
         "geographicCutouts",
         "crop",
         "previewData",
+        "rasterData",
+        "rasterSource",
         "svgMarkup",
         "svgSignature",
       ])
@@ -198,6 +201,8 @@ export async function prepareCropReferences(
       kind: "image",
     };
     delete next.previewData;
+    delete next.rasterData;
+    delete next.rasterSource;
     delete next.svgMarkup;
     delete next.svgSignature;
     delete next.crop;

@@ -3,8 +3,9 @@ import { layerOpacity } from '../model/layer-opacity.js';
 import { runProgress } from '../ui/progress.js';
 import { showFloatingDialog } from '../ui/floating-dialog.js';
 import { extractSVGText } from './svg-text.js';
-import { isPlanet, earthLike } from '../../planet/coordinates.js';
-import { groundTransform, localPlanetCoordinates, localReferenceTransform, rasterTransformFrame } from '../../planet/ground-transform.js';
+import { isPlanet, earthLike, projectCoordinate } from '../../planet/coordinates.js';
+import { groundFrame, groundTransform, localPlanetCoordinates, localReferenceTransform, rasterTransformFrame,
+  referenceGrid, setLocalReferenceMesh } from '../../planet/ground-transform.js';
 import { placeGeoTIFF } from '../../planet/geotiff.js';
 import { separateSVGImages } from './svg-images.js';
 import { parseSVG, svgSize, svgPixelWidth, sanitizeSVG, extractSVG } from './import.js';
@@ -14,7 +15,7 @@ import { migrateReferenceLayers, referenceVisible, referenceLocked, referenceLay
 import { clearNodeWindows } from '../geometry/node-window.js';
 import { referencePoint, referenceLocal, referenceCorners, referenceHandleHit, referenceCursor as frameCursor } from '../geometry/reference-transform.js';
 import { referenceControls as renderReferenceControls } from '../ui/reference-controls.js';
-import { rasterPreview } from '../render/raster-preview.js';
+import { rasterPreview, rasterPreviewSize } from '../render/raster-preview.js';
 import { openPDF, renderPDFPage } from './pdf-import.js';
 import { readImportPreferences, rememberImportPreferences } from './import-preferences.js';
 const $ = (id) => document.getElementById(id);
@@ -84,7 +85,7 @@ export function refreshSVGReferences(p, visible = () => true,materialize=null) {
   }
 }
 
-export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0, h: 0 }), edit, onDone, notify, importProject, importTerrain }) {
+export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0, h: 0 }), planetAnchor, edit, onDone, notify, importProject, importTerrain }) {
   let pending = null,
     source = 'px',
     world = 'm';
@@ -105,29 +106,51 @@ export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0,
     dialog.classList.add('android-compact-form');
     dialog.append(content, actions);
   }
+  async function bitmapPreview(data, size) {
+    const options = mobile ? { maxDimension: 2048, maxPixels: 4e6 } : {};
+    const previewData = await rasterPreview(data, size, options);
+    const preview = rasterPreviewSize(size, options);
+    return { previewData, rasterSource: { ...size, previewWidth: preview.width, previewHeight: preview.height } };
+  }
   async function openMobileRaster(file) {
+    if (window.desktop?.previewRaster && /^(image\/(png|jpeg|webp))$/.test(file.type))
+      return openDataRaw(await readData(file), file.name);
     const url = URL.createObjectURL(file);
     try {
       const size = await imageSize(url);
-      const previewData = await rasterPreview(file, size, { maxDimension: 2048, maxPixels: 4e6 });
-      pending = { file, name: file.name, size, previewData };
+      pending = { file, name: file.name, size, ...(await bitmapPreview(file, size)) };
       show();
     } finally {
       URL.revokeObjectURL(url);
     }
   }
   async function openDataRaw(data, name) {
+    if (window.desktop?.previewRaster && /^data:image\/(?:png|jpeg|webp);base64,/.test(data)) {
+      try {
+        pending = { data, name, ...(await window.desktop.previewRaster(data)) };
+        show();
+        return;
+      } catch {
+        // Cross-platform builds can use Chromium when native image decoding
+        // is unavailable for their architecture or this input format.
+      }
+    }
     const size = await imageSize(data);
-    pending = { data, name, size, previewData: await rasterPreview(data, size) };
+    pending = { data, name, size, ...(await bitmapPreview(data, size)) };
     show();
   }
   const openData = (data, name) => runProgress('读取图片', () => openDataRaw(data, name));
   function show() {
-    $('importName').textContent = pending.name + ' · ' + pending.size.width + ' × ' + pending.size.height;
+    const [width, height] = pending.geo?.size || [pending.size.width, pending.size.height];
+    $('importName').textContent = pending.name + ' · ' + width + ' × ' + height;
     $('svgOptions').hidden = !pending.doc;
-    $('geoImportInfo').hidden = !pending.geo;
+    $('geoImportInfo').hidden = !pending.geo && !pending.rasterSource?.file;
     $('importPlacementRow').hidden = !!pending.geo;
-    $('geoImportInfo').textContent = pending.geo?.planetReprojected
+    $('importPlacement').querySelector('[value=origin]').textContent =
+      isPlanet(getProject()) ? '当前画面左上角' : '画布左上角';
+    $('geoImportInfo').textContent = pending.rasterSource?.file
+      ? '项目会链接到原始图片文件。请保留该文件以查看完整细节。'
+      : pending.geo?.planetReprojected
       ? !earthLike(getProject().extensions.planet)
         ? '当前星球与地球不同，已保留原始经纬度并按当前星球重新投影。'
         : '已按经纬度定位并转换为当前星球投影。'
@@ -151,8 +174,10 @@ export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0,
     $('importPlacement').value = remembered.placement;
     showFloatingDialog($('importDialog'));
   }
-  async function openRaw(file) {
+  async function openRaw(file, terrain = false) {
     try {
+      if (terrain && !/\.tiff?$/i.test(file.name) && file.type !== 'image/tiff')
+        throw Error('请选择 GeoTIFF 地形文件');
       if (/\.ofmp$/i.test(file.name)) return await importProject(file);
       if (/\.svg$/i.test(file.name) || file.type === 'image/svg+xml') {
         const original = parseSVG(await file.text());
@@ -206,22 +231,35 @@ export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0,
         }
       } else if (/\.tiff?$/i.test(file.name) || file.type === 'image/tiff') {
         if (!window.desktop?.decodeGeoTIFF) throw Error('GeoTIFF 需要在桌面版导入');
-        const data = await readData(file);
-        const encoded = data.split(',')[1];
-        const info = await window.desktop.decodeGeoTIFF(encoded, 'inspect');
-        if (info.terrainCandidate && importTerrain) {
-          importTerrain(file.name, data, () => importRasterTIFF(file.name, encoded));
+        const path = file.size >= 64 * 1024 * 1024 && window.desktop.filePath(file);
+        const data = path ? null : await readData(file);
+        const source = path ? { file: path } : data.split(',')[1];
+        if (terrain && importTerrain) {
+          importTerrain(file.name, data ?? (() => readData(file)), () => importRasterTIFF(file.name, source));
           return;
         }
-        await importRasterTIFF(file.name, encoded);
+        await importRasterTIFF(file.name, source);
+      } else if (!mobile && file.size >= 64 * 1024 * 1024 && /\.(png|jpe?g|webp)$/i.test(file.name) &&
+          window.desktop?.previewRaster && window.desktop.filePath(file)) {
+        const sourcePath = window.desktop.filePath(file);
+        const { size, previewData, rasterSource } = await window.desktop.previewRaster({ file: sourcePath });
+        pending = { name: file.name, data: previewData, size, rasterSource: { ...rasterSource, file: sourcePath } };
+        show();
       } else if (mobile) await runProgress('读取图片', () => openMobileRaster(file));
       else await openData(await readData(file), file.name);
     } catch (error) {
       notify('导入失败：' + error.message);
     }
   }
-  async function importRasterTIFF(name, encoded) {
-    const decoded = await window.desktop.decodeGeoTIFF(encoded);
+  async function importRasterTIFF(name, source) {
+    const decoded = await window.desktop.decodeGeoTIFF(source);
+    const [width, height] = decoded.geo.size;
+    if (source.file || width > decoded.size.width || height > decoded.size.height) {
+      if (!source.file) decoded.rasterData = source;
+      decoded.rasterSource = { format: 'tiff', width, height,
+        ...(source.file ? { file: source.file } : {}), ...(decoded.stretch ? { stretch: decoded.stretch } : {}),
+        previewWidth: decoded.size.width, previewHeight: decoded.size.height };
+    }
     const placed = isPlanet(getProject())
       ? await runProgress('导入 GeoTIFF', (update) =>
           placeGeoTIFF(decoded, getProject().extensions.planet, notify, update),
@@ -234,6 +272,14 @@ export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0,
     } else show();
   }
   const open = (file) => runProgress('读取素材', () => openRaw(file));
+  const terrainInput = document.createElement('input');
+  Object.assign(terrainInput, { id: 'fileTerrainImport', type: 'file', accept: '.tif,.tiff,image/tiff', hidden: true });
+  $('fileImport').after(terrainInput);
+  terrainInput.onchange = () => {
+    const file = terrainInput.files[0];
+    terrainInput.value = '';
+    if (file) runProgress('读取素材', () => openRaw(file, true));
+  };
   $('import').onclick = () => $('fileImport').click();
   $('fileImport').onchange = (e) => {
     const file = e.target.files[0];
@@ -345,6 +391,24 @@ export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0,
         await update(20, '创建素材与图层');
         const data = target.file ? await readData(target.file) : target.data;
         if (pending !== target || (!target.automatic && !$('importDialog').open)) return;
+        const planet = !geo && isPlanet(getProject()) && getProject().extensions.planet;
+        const frame = planet && groundFrame(planetAnchor(placement), planet);
+        const northUp = point => {
+          const geographic = frame.inverse(point);
+          const projected = projectCoordinate(geographic.longitude, geographic.latitude, planet);
+          return { ...projected, geographic: { ...projected, ...geographic } };
+        };
+        const placePoint = point => frame ? northUp({
+          x: point.x - (placement === 'view' ? width / 2 : 0),
+          y: point.y - (placement === 'view' ? height / 2 : 0),
+        }) : { x: position.x + point.x, y: position.y + point.y };
+        const placeReference = reference => {
+          if (frame) {
+            const points = referenceGrid({ ...reference, x: 0, y: 0 }, 16).map(placePoint);
+            setLocalReferenceMesh(reference, points, 16);
+          }
+          return reference;
+        };
         const ok = edit(() => {
           const p = getProject(),
             ref = {
@@ -360,20 +424,29 @@ export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0,
               rotation: 0,
               locked: true,
               ...(target.previewData ? { previewData: target.previewData } : {}),
+              ...(target.rasterSource ? { rasterSource: target.rasterSource } : {}),
+              ...(target.rasterData ? { rasterData: target.rasterData } : {}),
               ...(target.planetPosition ? { planetPosition: { ...target.planetPosition } } : {}),
               ...(geo ? { planetWidth: widthM, planetHeight: heightM } : {}),
               ...(geo ? { geo } : {}),
             };
           if (doc) {
+            const addSVGFeature = (category, points, options) => {
+              const feature = addFeature(p, category, points, options);
+              if (frame) feature.nodes.forEach((id, index) => {
+                p.nodes[id].geographic = points[index].geographic;
+              });
+              return feature;
+            };
             if (separatedImageData)
-              p.references.push({
+              p.references.push(placeReference({
                 ...ref,
                 id: uid(),
                 name: name + ' · 图片',
                 data: separatedImageData,
                 locked: true,
                 kind: 'image',
-              });
+              }));
             ref.kind = 'vector';
             ref.data = encode(sanitizeSVG(doc));
             for (const el of doc.querySelectorAll('path,line,polyline,polygon,rect,circle,ellipse,text'))
@@ -383,8 +456,7 @@ export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0,
             const tracked = new Set();
             for (const text of extractSVGText(doc)) {
               tracked.add(text.key);
-              addFeature(p, 'svg_text', [{ x: position.x + text.x * factor,
-                y: position.y + text.y * factor }], {
+              addSVGFeature('svg_text', [placePoint({ x: text.x * factor, y: text.y * factor })], {
                 name: text.name,
                 extensions: {
                   svgSource: { refId: id, key: text.key },
@@ -400,12 +472,11 @@ export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0,
               const key = result.sources[i];
               if (!key) continue;
               tracked.add(key);
-              const points = result.paths[i].map((q) => ({ x: position.x + q.x * factor,
-                y: position.y + q.y * factor })),
+              const points = result.paths[i].map((q) => placePoint({ x: q.x * factor, y: q.y * factor })),
                 closed =
                   points.length >= 4 && Math.hypot(points[0].x - points.at(-1).x, points[0].y - points.at(-1).y) < 1e-6;
               if (closed) points.pop();
-              addFeature(p, 'svg_path', points, {
+              addSVGFeature('svg_path', points, {
                 geometry: closed ? 'polygon' : 'line',
                 name: '',
                 extensions: { svgSource: { refId: id, key } },
@@ -417,7 +488,7 @@ export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0,
               if (!tracked.has(el.getAttribute('data-ofmp-source'))) el.removeAttribute('data-ofmp-source');
             ref.svgMarkup = sanitizeSVG(doc);
           }
-          p.references.push(ref);
+          p.references.push(placeReference(ref));
           if (!geo) rememberImportPreferences(p, { source, world, scale: n, placement });
           migrateReferenceLayers(p);
           refreshSVGReferences(p);
@@ -451,7 +522,7 @@ export function installImport({ getProject, getView = () => ({ x: 0, y: 0, w: 0,
       if (!$('importDialog').open) open(image.getAsFile());
     }
   });
-  return { open, openData };
+  return { open, openData, chooseTerrain: () => terrainInput.click() };
 }
 
 export { referenceTransform, dragReference } from '../geometry/reference-transform.js';

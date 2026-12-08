@@ -121,7 +121,8 @@ export function terrainImport(getProject, getView, edit, notify, name, source, i
           interval: +values.interval, majorEvery: +values.majorEvery, elevationScale: +values.elevationScale,
         });
         const decode = data => window.desktop.decodeGeoTIFF(data.slice(data.indexOf(',') + 1), 'terrain');
-        const result = await prepareTerrainImport(owner.extensions.terrainSources || [], { name, source, options },
+        const terrainSource = typeof source === 'function' ? await source() : source;
+        const result = await prepareTerrainImport(owner.extensions.terrainSources || [], { name, source: terrainSource, options },
           decode, async tiles => {
             await update(35, '生成等高线');
             return extract(tiles);

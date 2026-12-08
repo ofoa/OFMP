@@ -61,7 +61,7 @@ import { propertyTabs as groupedPropertyTabs, parkCanvasControls } from './smart
 import { roadDrawingPreview, continuationFeatureIds } from './smart-roads/ui/drawing-preview.js';
 import { smartRoadNodeSnap } from './smart-roads/geometry/node-snap.js';
 import { drawingRoadProfile, drawingSmartRoadEnabled } from './smart-roads/model/profile.js';
-import { installLayerReorder } from './editor/ui/layer-reorder.js';
+import { installLayerReorder, installReferenceReorder } from './editor/ui/layer-reorder.js';
 import { welcome, newMapDialog, planetDialog } from './planet/setup.js';
 import { createPlanet } from './planet/project.js';
 import { earthLike, geographicCoordinate, isPlanet, planetExtent, projectCoordinate, MAX_LATITUDE } from './planet/coordinates.js';
@@ -140,7 +140,7 @@ import { appendObjectTransformControls, transformBounds, transformSelection } fr
 import { nodesInBox, deleteNodes, copyNodes, pasteNodes, moveNodes } from './editor/geometry/node-edit.js';
 import { captureGeneratedMemberNodes } from './smart-roads/model/manual-sections.js';
 import { settings, ZoomLevels, osmZoom, minimumZoom, roadPaintOrder, defaultPriority } from './editor/state/settings.js';
-import { REFERENCE_GROUP, referenceLayerKey, isReferenceLayerKey, referenceVisible, referenceLocked, referenceOpacity, planetBasemapLocked } from './editor/model/reference-layer.js';
+import { REFERENCE_GROUP, referenceLayerKey, isReferenceLayerKey, referenceVisible, referenceLocked, referenceOpacity, planetBasemapLocked, referenceFamilyId, moveReferenceLayers } from './editor/model/reference-layer.js';
 import { VectorTileCache, geometryVisibleAtZoom, geometryPaintedAtZoom, labelVisibleAtZoom } from './editor/render/tiles.js';
 import {styleLayoutScale}from'./editor/render/style-zoom.js';
 import { compatibleOutlines, outlinePaint } from './editor/render/shared-outline.js';
@@ -203,6 +203,8 @@ import {
 import { svgGroups, sanitizeSVG, extractSVG, importFactor } from './editor/import/import.js';
 import {migrateLegacyEmbeddedImages} from './editor/import/legacy-images.js';
 import { rasterPreviewBlob } from './editor/render/raster-preview.js';
+import { RasterDetailCache, rasterUVBounds } from './editor/render/raster-detail.js';
+import { referenceLocal } from './editor/geometry/reference-transform.js';
 import {
   ensureProperties,
   propertyFields,
@@ -1380,6 +1382,7 @@ function previewCamera() {
   if (cameraIdleTimer !== null) clearTimeout(cameraIdleTimer);
   cameraIdleTimer = setTimeout(() => {
     cameraIdleTimer = null;
+    if (!isPlanet(project) && rasterDetails.sources.size) renderReferenceLayer();
     finishCameraPreview();
     requestCameraScene();
   }, 110);
@@ -1480,6 +1483,7 @@ function sameReferenceLayer(a, b) {
     a.data === b.data &&
     a.previewData === b.previewData &&
     a.url === b.url &&
+    a.ref.rasterDetail === b.ref.rasterDetail &&
     a.x === b.x &&
     a.y === b.y &&
     a.width === b.width &&
@@ -1574,6 +1578,26 @@ function queueVectorReferencePreview(ref) {
 async function primeVectorReferencePreviews(p) {
   for (const ref of p.references) queueVectorReferencePreview(ref);
 }
+const rasterDetails = new RasterDetailCache(() => requestAnimationFrame(renderReferenceLayer));
+function planarRasterDetail(ref, sources) {
+  if (ref.projectionMesh || !ref.previewData && !ref.rasterSource) return null;
+  const source = rasterDetails.source(ref);
+  if (!source) return null;
+  sources.add(source.key);
+  if (cameraFramePending && cameraIdleTimer !== null)
+    return renderedReferences?.find(entry => entry.ref.id === ref.id && entry.data === ref.data)?.ref.rasterDetail || null;
+  const crop = ref.crop || { x: 0, y: 0, w: 1, h: 1 };
+  const bounds = rasterUVBounds([
+    { x: view.x, y: view.y }, { x: view.x + view.w, y: view.y },
+    { x: view.x, y: view.y + view.h }, { x: view.x + view.w, y: view.y + view.h },
+  ].map(point => {
+    const local = referenceLocal(ref, point);
+    return { x: crop.x + (local.x / ref.width + 0.5) * crop.w, y: crop.y + (local.y / ref.height + 0.5) * crop.h };
+  }));
+  const pixelScale = scale() * Math.min(devicePixelRatio || 1, 2);
+  return rasterDetails.request(ref.id, source, bounds,
+    view.w * pixelScale, view.h * pixelScale);
+}
 function renderReferenceLayer() {
   // Recreating an SVG <image> makes Chromium parse its source anew. Imported
   // OSM/Carto SVGs have tens of thousands of path nodes, and rebuilding that
@@ -1584,6 +1608,7 @@ function renderReferenceLayer() {
   // projection mask is derived with the rest of the scene. Keeping a second
   // persistent copy here would duplicate the same large SVG image.
   if (isPlanet(project)) {
+    rasterDetails.clear();
     $('referenceScene').replaceChildren();
     $('mapBackground').replaceChildren();
     $('mapBackground').paintMarkup = '';
@@ -1600,6 +1625,7 @@ function renderReferenceLayer() {
     refreshedReferenceProject = project;
   }
   assetURLs.sync(project.references);
+  const sources = new Set();
   const next = project.references
     .filter((ref) => {
       if (!referenceVisible(project, ref)) return false;
@@ -1613,7 +1639,7 @@ function renderReferenceLayer() {
       return true;
     })
     .map((ref) => ({
-      ref: { ...ref, opacity: referenceOpacity(project, ref) },
+      ref: { ...ref, opacity: referenceOpacity(project, ref), rasterDetail: planarRasterDetail(ref, sources) },
       data: ref.data,
       previewData: ref.previewData,
       url: assetURLs.referenceURL(ref),
@@ -1631,6 +1657,7 @@ function renderReferenceLayer() {
       crop: ref.crop,
       projectionMesh: ref.projectionMesh,
     }));
+  rasterDetails.retain(sources);
   const unchanged =
     renderedReferences !== null &&
     next.length === renderedReferences.length &&
@@ -2375,25 +2402,10 @@ function mountMobileTransform(container) {
 function referencePropertyTabs(container, reference, preferTransform = false) {
   const label = document.createElement('label');
   label.append('名称');
-  const geographic = isPlanet(project) && !planetUI?.isEditing();
-  const name = document.createElement(geographic ? 'input' : 'span');
+  const name = document.createElement('span');
   name.dataset.referenceObjectName = '';
   name.dataset.noTranslate = '';
-  if (geographic) {
-    name.value = reference.name || reference.fileName || '';
-    name.placeholder = '图片';
-    const original = name.value;
-    name.addEventListener('change', () => {
-      if (!planetUI.renameReference(reference.id, name.value)) name.value = original;
-    });
-    name.addEventListener('keydown', event => {
-      if (event.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.key === 'Escape') name.value = original;
-      name.blur();
-    });
-  } else name.textContent = reference.name || '图片';
+  name.textContent = reference.name || reference.fileName || '图片';
   label.append(name);
   container.prepend(label);
   groupedPropertyTabs(container, preferTransform ? 'transform' : 'properties', `reference:${reference.id}`, {
@@ -2604,6 +2616,13 @@ function panels() {
     if (mobile) list.closest('.layers').classList.toggle('android-layer-target', mobileLayerTarget);
     if (mobile) refreshAndroidLayerColumns(list);
   }
+  const selectedReference = referenceSelection && referenceForLayer(referenceSelection);
+  document.querySelectorAll('#layerList [data-reference-layer]').forEach(row => {
+    const current = selectedReference && (row.dataset.referenceFamily
+      ? row.dataset.referenceFamily === referenceFamilyId(selectedReference)
+      : row.dataset.referenceLayer === selectedReference.id);
+    row.classList.toggle('current', !!current);
+  });
   // A selected object always owns the inspector.  The old drawing-mode guard
   // discarded the selected feature whenever the active tool was still line,
   // polygon, or point, which made a real object click appear to have no tabs
@@ -2618,11 +2637,11 @@ function panels() {
     const container = $('properties');
     const reference = planetAtlas(project).references[referenceSelection];
     container.replaceChildren();
-    if (!mobile || mobileTransform) planetUI?.referenceControls?.(referenceSelection, container, androidTransformView());
+    if (transformOpen || mobileTransform) planetUI?.referenceControls?.(referenceSelection, container, androidTransformView());
     if (mobile) {
       mountMobileTransform(container);
       androidSelectionBar?.update();
-    } else if (reference) referencePropertyTabs(container, reference, transformOpen);
+    } else if (reference && transformOpen) referencePropertyTabs(container, reference, true);
     return;
   }
   if (mobile && referenceSelection && project.references.some(ref => ref.id === referenceSelection)) {
@@ -3136,7 +3155,7 @@ function selectReference(id, { transform = false } = {}) {
   setTool('select', false, { transform, deferRender: true });
   referenceSelection = id;
   referenceSelectionLayers = project.extensions.layers;
-  if (id && transform && !mobile) sidebars.openRight();
+  if (id && transform && !mobile && !isPlanet(project)) sidebars.openRight();
   render();
   panels();
 }
@@ -5834,9 +5853,72 @@ function choosePlanetLayer(key, action, anchor = null) {
   render();
   panels();
 }
+function referenceForLayer(id) {
+  return isPlanet(project) ? planetAtlas(project).references[id] : project.references.find(reference => reference.id === id);
+}
+function renameLayerReference(reference, name) {
+  if (!name || name === reference.name) return;
+  if (isPlanet(project)) return planetUI.renameReference(reference.id, name);
+  const family = project.extensions.planetOrigin && referenceFamilyId(reference);
+  edit(() => {
+    for (const item of project.references)
+      if (item === reference || family && referenceFamilyId(item) === family) item.name = name;
+  }, '重命名图片', { rasterReferenceOnly: true });
+}
+function moveLayerReferences(source, target, after) {
+  const geographic = isPlanet(project), atlas = geographic && planetAtlas(project);
+  const order = geographic ? atlas.referenceOrder : project.references.map(reference => reference.id).reverse();
+  const records = geographic ? atlas.references : Object.fromEntries(project.references.map(reference => [reference.id, reference]));
+  const family = geographic || project.extensions.planetOrigin
+    ? id => records[id] ? referenceFamilyId(records[id]) : id : undefined;
+  const next = moveReferenceLayers(order, source, target, after, family);
+  if (next === order) return;
+  edit(() => {
+    if (atlas) atlas.referenceOrder = next;
+    else project.references.splice(0, project.references.length, ...next.reverse().map(id => records[id]));
+  }, '调整图片顺序', geographic ? undefined : { rasterReferenceOnly: true });
+}
+$('layerList').addEventListener('dblclick', event => {
+  const label = event.target.closest('[data-reference-layer] > .layer-name');
+  if (!label || label.tagName !== 'SPAN') return;
+  const { referenceLayer: id } = label.parentElement.dataset;
+  const reference = referenceForLayer(id);
+  if (!reference) return;
+  event.preventDefault();
+  if (referenceSelection !== id || transformOpen) selectReference(id);
+  const current = $('layerList').querySelector(`[data-reference-layer="${CSS.escape(id)}"] > .layer-name`);
+  if (current?.tagName !== 'SPAN') return;
+  const owner = project;
+  const field = document.createElement('input');
+  field.type = 'text';
+  field.className = 'layer-name reference-layer-name-editor';
+  field.dataset.noTranslate = '';
+  field.title = current.title;
+  field.setAttribute('aria-label', t('名称'));
+  field.value = reference.name || reference.fileName || current.textContent;
+  const original = field.value.trim();
+  let cancelled = false;
+  field.addEventListener('keydown', event => {
+    if (event.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancelled = event.key === 'Escape';
+    field.blur();
+  });
+  field.addEventListener('blur', () => {
+    field.replaceWith(current);
+    if (!cancelled && owner === project && field.value.trim() !== original) {
+      const selectedReference = referenceForLayer(id);
+      if (selectedReference) renameLayerReference(selectedReference, field.value.trim());
+    }
+  }, { once: true });
+  current.replaceWith(field);
+  field.focus({ preventScroll: true });
+  field.select();
+});
 $('layerList').onpointerdown = (e) => {
   if (mobile && (e.pointerType === 'touch' || e.target.closest('[data-layer-style],[data-category-style]') || mobileLayerTarget)) return;
-  if (e.button !== 0 || e.target.matches('.layer-index')) return;
+  if (e.button !== 0 || e.target.matches('input')) return;
   const planetReference = e.target.closest('[data-planet-reference]');
   if (planetReference) {
     const action = e.target.closest('[data-action]')?.dataset.action;
@@ -5844,7 +5926,7 @@ $('layerList').onpointerdown = (e) => {
     if (action === 'edit') {
       e.preventDefault();
       document.activeElement?.blur();
-      planetUI?.selectReference?.(key || planetReference.dataset.planetReference);
+      planetUI?.selectReference?.(key || planetReference.dataset.planetReference, { transform: true });
       return;
     }
     if (action === 'remove') {
@@ -5894,7 +5976,7 @@ $('layerList').onpointerdown = (e) => {
 };
 $('layerList').onclick = (e) => {
   if (mobileLayerAction(e)) return;
-  if (e.target.matches('.layer-index')) return;
+  if (e.target.matches('input')) return;
   const touch = mobile && (e.pointerType === 'touch' || e.sourceCapabilities?.firesTouchEvents);
   const activate = e.detail === 0 || touch;
   if (touch && document.activeElement === $('layerSearch')) document.activeElement.blur();
@@ -5902,11 +5984,12 @@ $('layerList').onclick = (e) => {
   if (planetReference) {
     const action = e.target.closest('[data-action]')?.dataset.action;
     const key = e.target.closest('[data-planet-key]')?.dataset.planetKey;
-    if (action === 'edit' && activate) planetUI?.selectReference?.(key || planetReference.dataset.planetReference);
+    if (action === 'edit' && activate) planetUI?.selectReference?.(key || planetReference.dataset.planetReference, { transform: true });
     else if (action === 'remove' && activate) planetUI?.removeReference?.(key || planetReference.dataset.planetReference);
     else if (action && key && activate)
       choosePlanetLayer(key, action, e.target.closest('[data-action]'));
-    else if (e.detail !== 0 && !e.target.closest('[data-action]'))
+    else if (e.detail !== 0 && !e.target.closest('[data-action]') &&
+        (referenceSelection !== planetReference.dataset.planetReference || transformOpen))
       planetUI?.selectReference?.(planetReference.dataset.planetReference);
     return;
   }
@@ -6352,6 +6435,7 @@ $('fileOpen').onchange = async (e) => {
   e.target.value = '';
 };
 const importer = installImport({
+  planetAnchor: placement => planetUI.imageImportAnchor(placement),
   importTerrain: (name, data, importImage) => terrainImport(() => project, () => view, edit, notify, name, data, importImage),
   importProject: (file) =>
     importProjectFile(file, {
@@ -7050,6 +7134,7 @@ new ResizeObserver(() => {
 window.addEventListener('beforeunload', () => {
   advanced?.flush();
   assetURLs.clear();
+  rasterDetails.clear();
   tileCache.invalidate();
   geometryPreview = null;
   if (dirty && !window.desktop) {
@@ -7131,6 +7216,7 @@ function selectWithinRegion(box, region, anchor, wholeCanvas = false) {
   }).map(f => f.id);
 }
 function commandEnabled(action) {
+  if (action === 'importTerrain') return !!window.desktop?.decodeGeoTIFF;
   if (action === 'exportTerrain') return !!project.extensions.terrainSources?.length;
   if (isPlanet(project) && !planetUI?.isEditing?.()) {
     if (planetOverviewUnavailable.has(action)) return false;
@@ -7173,6 +7259,7 @@ const planetOverviewUnavailable = new Set([
 function runCommand(action) {
   if (mobile && action === 'import') return openAndroidImport();
   if (mobile && ['shortcuts', 'interface:showShortcutHints'].includes(action)) return;
+  if (action === 'importTerrain') return window.desktop?.decodeGeoTIFF && importer.chooseTerrain();
   if (action === 'exportTerrain') return terrainExport(project, saveFile);
   if (isPlanet(project) && !planetUI?.isEditing?.() && planetOverviewUnavailable.has(action) &&
       !(mobile && ['paste', 'pasteInPlace'].includes(action) && nodeClipboard?.format === 'ofmp-image-clipboard')) return;
@@ -7287,9 +7374,8 @@ function runCommand(action) {
     }
     if (isPlanet(project) && planetUI?.referenceTransformEnabled?.()) {
       transformOpen = true;
-      sidebars.setPlanetReferenceEditing?.(true);
-      panels();
       render();
+      panels();
       return;
     }
     if (!selected.length && !referenceSelection) return notify('请先选择可编辑对象或底图');
@@ -7719,6 +7805,7 @@ async function loadProject(data, { keepPlanetEdit = false, deferWelcome = false,
   // previews for the new project prevents two large SVG scenes from coexisting
   // during an open operation.
   assetURLs.clear();
+  rasterDetails.clear();
   renderedReferences = null;
   vectorPreviewJobs.clear();
   vectorPreviewFailures.clear();
@@ -8201,6 +8288,7 @@ $('layerList').addEventListener('change', (event) => {
   edit(() => swapLayerIndex(project, id, Number(event.target.value)));
 });
 installLayerReorder($('layerList'), () => project, edit);
+installReferenceReorder($('layerList'), moveLayerReferences);
 $('layerList').addEventListener(
   'click',
   (event) => {
@@ -9629,8 +9717,8 @@ function installAndroidChrome() {
       },
       done: target => {
         if (target?.dataset.category) chooseLayer(target.dataset.category);
-        else if (target?.dataset.referenceLayer) chooseLayer(referenceLayerKey(target.dataset.referenceLayer));
         else if (target?.dataset.planetReference) planetUI?.selectReference?.(target.dataset.planetReference);
+        else if (target?.dataset.referenceLayer) chooseLayer(referenceLayerKey(target.dataset.referenceLayer));
         if (target) sidebars.closeMobile();
       },
     });
@@ -9858,12 +9946,13 @@ planetUI = installPlanet({
     sidebars.setPlanetMode(enabled);
   },
   setPlanetReferenceEditing: (enabled) => sidebars.setPlanetReferenceEditing?.(enabled),
+  referenceInspectorOpen: () => transformOpen,
   selectReference,
   refreshPanels: panels,
   openMapExport: region => region ? openMapExport(region) : planetExportOptions(),
   openImports: () => showMenu([
     { label: '导入平面地图…', action: () => planetUI.importPlanarMap() },
-    { label: '导入素材或地形…', action: () => $('import').click() },
+    { label: '导入素材…', action: () => $('import').click() },
     { label: '写回截取文件…', action: () => planetUI.writeBackFile() },
   ], document.querySelector('[data-planet=import]').getBoundingClientRect().left,
   document.querySelector('[data-planet=import]').getBoundingClientRect().bottom),

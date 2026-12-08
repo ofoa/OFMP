@@ -64,7 +64,7 @@ try {
         Invoke-Checked (Join-Path $tools 'aapt2.exe') @('link', '-I', $androidJar, '--manifest',
             $manifest, '--java', $javaResources, '-o', $unsigned, $resources)
         Invoke-Checked (Join-Path $env:JAVA_HOME 'bin/javac.exe') @('--release', '8', '-classpath', $androidJar,
-            '-d', $classes, (Join-Path $root 'android/EditorActivity.java'), (Join-Path $javaResources 'org/ofmp/editor/R.java'))
+            '-d', $classes, (Join-Path $root 'android/EditorActivity.java'), (Join-Path $root 'android/RasterImages.java'), (Join-Path $javaResources 'org/ofmp/editor/R.java'))
         $bytecode = @(Get-ChildItem $classes -Recurse -Filter '*.class' | Select-Object -ExpandProperty FullName)
         Invoke-Checked (Join-Path $tools 'd8.bat') (@('--min-api', '23', '--lib', $androidJar, '--output', $dex) + $bytecode)
         Invoke-Checked (Join-Path $env:JAVA_HOME 'bin/jar.exe') @('uf', $unsigned, '-C', $work, 'assets', '-C', $dex, 'classes.dex')

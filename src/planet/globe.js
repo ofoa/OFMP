@@ -70,7 +70,7 @@ export class GlobeView {
     this.scene.add(this.group);
     this.ownsTextureStore = !textureStore;
     this.textureStore = textureStore || new RasterTextureStore();
-    this.rasters = new GeographicRasterScene(this.renderer, this.textureStore);
+    this.rasters = new GeographicRasterScene(this.renderer, this.textureStore, () => this.requestRender());
     this.vectorRasters = new GeographicRasterScene(
       this.renderer,
       this.textureStore,

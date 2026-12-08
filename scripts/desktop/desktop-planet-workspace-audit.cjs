@@ -125,6 +125,109 @@ app.on("browser-window-created", (_, win) =>
       wc.focus();
       await wait(500);
       const colorFixture = `const{archivePlanetEdits}=await import('./src/planet/atlas.js');const c=document.createElement('canvas');c.width=c.height=4;for(const[id,color]of [['red','#ff0000'],['blue','#0000ff']]){const x=c.getContext('2d');x.fillStyle=color;x.fillRect(0,0,4,4);const data=c.toDataURL();p.references.push({id,name:id,kind:'image',data,x:0,y:0,width:p.extent.width,height:p.extent.height,opacity:1,geo:{sourceData:data,keys:{GeographicTypeGeoKey:4326},origin:[-180,90],resolution:[1,-1],size:[360,180],planetReprojected:true}})}archivePlanetEdits(p);p.extensions.planetAtlas.referenceOrder=['red','blue'];`;
+      await check('image names and drag order follow the canvas through planet writeback', async () => {
+        const images = `const img=(id,color,x,y)=>{const c=document.createElement('canvas');c.width=c.height=16;
+          const ctx=c.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,16,16);
+          return {id,name:id,kind:'image',data:c.toDataURL(),x,y,width:1400,height:1400};};`;
+        const rows = () => run("Array.from(document.querySelectorAll('#layerList [data-reference-layer]'), row => row.dataset.referenceLayer)");
+        const row = id => `[data-reference-layer="${id}"]`;
+        const point = (selector, vertical = .5) => run(`(()=>{
+          const r=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+          return {x:r.x+r.width*.5,y:r.y+r.height*${vertical}};
+        })()`);
+        const rename = async (id, name, save = true) => {
+          await input.click(await point(row(id) + ' .layer-name'), { count: 2 });
+          await until("document.activeElement?.matches('.reference-layer-name-editor')");
+          assert.equal(await run('__ofmpSelectionSummary().referenceSelection'), id);
+          await wc.debugger.sendCommand('Input.insertText', { text: name });
+          await input.key(save ? 'Enter' : 'Escape');
+          await wait();
+          assert.equal(await run(`document.querySelector(${JSON.stringify(row(id) + ' .layer-name')}).textContent`), save ? name : id);
+        };
+        const dragOver = async (id, other) => {
+          const start = await point(row(id) + ' .layer-name'), end = await point(row(other) + ' .layer-name', .17);
+          await input.move(start);
+          await input.down(start);
+          await input.move(end, 1);
+          await until(`document.querySelector(${JSON.stringify(row(other))}).classList.contains('reorder-before')`);
+          await input.up(end);
+          await wait(400);
+        };
+        const pixel = async (color, location = point('#viewport')) => {
+          const { x, y } = await location;
+          let rgb;
+          for (let n = 0; n < 20; n++) {
+            const image = await wc.capturePage({x:Math.round(x),y:Math.round(y),width:2,height:2});
+            const [b, g, r] = image.toBitmap();
+            if (color === 'red' ? r > 230 && b < 25 : b > 230 && r < 25) return;
+            rgb = [r, g, b];
+            await wait(100);
+          }
+          assert.fail(`expected ${color}, saw ${rgb}`);
+        };
+        await run(`(async()=>{
+          const {createProject}=await import('./src/editor/model/model.js');
+          const p=createProject();p.extent={width:2000,height:2000};${images}
+          p.references=[img('blue','#0000ff',300,300),img('red','#ff0000',300,300)];
+          window.flatImages=p;await __ofmpLoadProjectForTest(p);
+        })()`);
+        await click('[data-layer-tab="图片"]');
+        assert.deepEqual(await rows(), ['red', 'blue']);
+        await pixel('red');
+        await rename('blue', 'Plane blue');
+        await dragOver('blue', 'red');
+        assert.deepEqual(await rows(), ['blue', 'red']);
+        assert.deepEqual(await run("flatImages.references.map(ref=>ref.name)"), ['red', 'Plane blue']);
+        await pixel('blue');
+        await load(`${images}
+          const {archivePlanetEdits}=await import('./src/planet/atlas.js');
+          const x=p.extent.width/2,y=p.extent.height/2;
+          Object.assign(p.extensions.planet,{view:'mercator',graticule:false,
+            viewport:{x:x-1800,y:y-1500,w:3600,h:3000,projection:'mercator'}});
+          p.references=[img('red','#ff0000',x-700,y-700),img('outside','#00aa00',x+16000,y-700),
+            img('blue','#0000ff',x-700,y-700)];
+          archivePlanetEdits(p);
+        `);
+        assert.deepEqual(await rows(), ['red', 'outside', 'blue']);
+        const overlap = () => run(`(()=>{
+          const q=new DOMPoint(auditProject.extent.width/2,auditProject.extent.height/2)
+            .matrixTransform(document.getElementById('map').getScreenCTM());
+          return {x:q.x,y:q.y};
+        })()`);
+        await pixel('red', overlap());
+        await input.click(await overlap());
+        assert.equal(await run('__ofmpSelectionSummary().referenceSelection'), 'red');
+        assert.equal(await run("document.querySelector('.inspector').hidden"), true);
+        await click(row('red') + ' .layer-name');
+        assert.equal(await run("document.querySelector('.inspector').hidden"), true);
+        await rename('red', 'Discarded', false);
+        await rename('red', 'Planet red');
+        assert.equal(await run("document.querySelector('.inspector').hidden"), true);
+        await click(row('red') + ' [data-action=edit]');
+        assert.equal(await run("document.querySelector('.inspector').hidden"), false);
+        await click(row('red') + ' .layer-name');
+        assert.equal(await run("document.querySelector('.inspector').hidden"), true);
+        await click('[data-planet=edit]');
+        await input.click(await point('#viewport', .42));
+        const end = await point('#viewport', .58);
+        await input.click({ x: end.x + 70, y: end.y });
+        await input.key('Enter');
+        await until("!document.querySelector('[data-planet=save-edit]').hidden && document.querySelectorAll('#referenceScene image').length===2");
+        await until("document.getElementById('operationProgress')?.hidden!==false");
+        await click('[data-layer-tab="图片"]');
+        assert.deepEqual(await rows(), ['red', 'blue']);
+        await pixel('red');
+        await rename('blue', 'Local blue');
+        await dragOver('blue', 'red');
+        assert.deepEqual(await rows(), ['blue', 'red']);
+        await pixel('blue');
+        await click('[data-planet=save-edit]');
+        await until("document.querySelector('[data-planet=save-edit]').hidden && document.querySelectorAll('[data-planet-reference]').length===3");
+        await wait(500);
+        assert.deepEqual(await rows(), ['blue', 'outside', 'red']);
+        assert.equal(await run("auditProject.extensions.planetAtlas.references.blue.name"), 'Local blue');
+        await pixel('blue', overlap());
+      });
       await check(
         "opening saved globe preserves camera and updates zoom indicator",
         async () => {
@@ -342,6 +445,128 @@ app.on("browser-window-created", (_, win) =>
           );
         },
       );
+      await check("north-up image and SVG import anchors match the planet viewport", async () => {
+        const png = path.join(output, 'anchor.png'), svg = path.join(output, 'anchor.svg');
+        await fs.writeFile(png, (await wc.capturePage({ x: 10, y: 10, width: 20, height: 20 })).toPNG());
+        await fs.writeFile(svg, '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path d="M0 0 L20 0 L20 20" stroke="red" fill="none"/></svg>');
+        for (const [file, placement, index] of [[png, 'view', 144], [svg, 'origin', 0]]) {
+          await load(`const {projectCoordinate}=await import('./src/planet/coordinates.js');
+            const planet=p.extensions.planet;Object.assign(planet,{view:'north',editorProjection:'north'});
+            const q=projectCoordinate(40,65,planet);
+            planet.viewport={x:q.x-80000,y:q.y-60000,w:160000,h:120000,projection:'north'};`);
+          const root = (await wc.debugger.sendCommand('DOM.getDocument')).root.nodeId;
+          const field = await wc.debugger.sendCommand('DOM.querySelector',{nodeId:root,selector:'#fileImport'});
+          await wc.debugger.sendCommand('DOM.setFileInputFiles',{nodeId:field.nodeId,files:[file]});
+          await until('document.getElementById("importDialog").open');
+          const expected = await run(`(async()=>{const {geographicCoordinate}=await import('./src/planet/coordinates.js');
+            const v=document.querySelector('.planet-globe').__planetViewportProbe();
+            const f=${placement === 'view' ? 0.5 : 0};
+            return geographicCoordinate({x:v.x+f*v.w,y:v.y+f*v.h},window.auditProject.extensions.planet)})()`);
+          await run(`document.getElementById('importPlacement').value='${placement}';
+            document.getElementById('importScale').value='100';
+            document.getElementById('confirmImport').click()`);
+          await until('Object.keys(window.auditProject.extensions.planetAtlas.references).length===1');
+          const result = await run(`(async()=>{const {groundFrame}=await import('./src/planet/ground-transform.js');
+            const p=window.auditProject, atlas=p.extensions.planetAtlas, mesh=Object.values(atlas.references)[0].geographicMesh;
+            const frame=groundFrame(${JSON.stringify(expected)},p.extensions.planet);
+            const point=i=>frame.forward({longitude:mesh[i][0]/1e8,latitude:mesh[i][1]/1e8});
+            return {anchor:point(${index}),south:point(${index}+17),east:point(${index}+1),
+              aligned:Object.values(atlas.features).every(f=>JSON.stringify(atlas.nodes[f.nodes[0]])===JSON.stringify(mesh[0]))}})()`);
+          assert.ok(Math.hypot(result.anchor.x,result.anchor.y)<0.01, JSON.stringify(result));
+          assert.ok(result.south.y>0 && Math.abs(result.south.x)<0.01);
+          assert.ok(result.east.x>0 && Math.abs(result.east.y)<0.01);
+          assert.ok(result.aligned);
+        }
+      });
+      await check(
+        "cropped images keep their exact intersection in the exported OFMP file",
+        async () => {
+          await load(`p.extensions.planet.view='mercator';
+            const {archivePlanetEdits}=await import('./src/planet/atlas.js');
+            const c=document.createElement('canvas');c.width=c.height=8;
+            const ctx=c.getContext('2d');ctx.fillStyle='#2c70cf';ctx.fillRect(0,0,8,8);
+            const side=p.extent.width;
+            for(const [name,x,y,w,h] of [['whole',.32,.31,.02,.02],['edge',.36,.34,.04,.02],['west',.28,.34,.04,.02]])
+              p.references.push({id:name,name,data:c.toDataURL(),opacity:1,x:side*x,y:side*y,width:side*w,height:side*h});
+            archivePlanetEdits(p);delete p.extensions.planetAtlas.references.west.affineFrame;`);
+          const file = path.join(output, "saved.ofmp");
+          await fs.rm(file, { force: true });
+          await click('[data-planet="crop"]');
+          for (const part of [0.3, 0.38]) {
+            const q = await run(`(()=>{const p=window.auditProject,r=document.getElementById('map');
+              const q=new DOMPoint(p.extent.width*${part},p.extent.height*${part}).matrixTransform(r.getScreenCTM());
+              return{x:q.x,y:q.y}})()`);
+            await input.click(q);
+          }
+          await input.key('Enter');
+          let saved;
+          for (let attempt = 0; attempt < 100; attempt++) {
+            try { saved = JSON.parse(await fs.readFile(file, 'utf8')); break; }
+            catch (error) {
+              if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+              await wait(100);
+            }
+          }
+          assert.ok(saved, '截取操作应保存平面 OFMP 文件');
+          const images = Object.fromEntries(saved.references.map(image => [image.name, image]));
+          assert.deepEqual(Object.keys(images).sort(), ['edge', 'west', 'whole']);
+          const side = await run('window.auditProject.extent.width');
+          const near = (value, expected, tolerance = 0.001) => assert.ok(Math.abs(value - expected) < tolerance,
+            `expected ${expected}, got ${value}`);
+          near(images.whole.width / side, 0.02);
+          near(images.whole.height / side, 0.02);
+          near((images.edge.x + images.edge.width) / saved.extent.width, 1);
+          near(images.edge.crop.w, 0.5, 0.04);
+          near(images.west.x, 0);
+          near(images.west.width / side, 0.02);
+        },
+      );
+      await check(
+        "cropped edit replaces a transformed whole image in place",
+        async () => {
+          await load(`p.extensions.planet.view='mercator';
+            const {archivePlanetEdits}=await import('./src/planet/atlas.js');
+            const c=document.createElement('canvas');c.width=c.height=32;
+            const ctx=c.getContext('2d');ctx.fillStyle='#2c70cf';ctx.fillRect(0,0,32,32);
+            const side=p.extent.width;
+            for(const [id,x,y] of [['whole',.32,.32],['unchanged',.38,.34]])
+              p.references.push({id,name:id,data:c.toDataURL(),opacity:1,x:side*x,y:side*y,width:side*.02,height:side*.02});
+            archivePlanetEdits(p);`);
+          const original = await run('JSON.stringify(window.auditProject.extensions.planetAtlas.references)');
+          const point = (x, y) => run(`(()=>{const p=window.auditProject,r=document.getElementById('map');
+            const q=new DOMPoint(p.extent.width*${x},p.extent.height*${y}).matrixTransform(r.getScreenCTM());
+            return{x:q.x,y:q.y}})()`);
+          await click('[data-planet="edit"]');
+          await input.click(await point(0.30, 0.30));
+          await input.click(await point(0.39, 0.39));
+          await input.key('Enter');
+          await until(`!document.querySelector('[data-planet="save-edit"]').hidden`);
+          const image = '#referenceScene [data-reference-id="whole"]';
+          await until(`!!document.querySelector('${image}')`);
+          await click(image);
+          await click('#freeTransformTool');
+          await until("!!document.querySelector('#referenceTransform')");
+          await click('#referenceTransform [data-transform-mode="rotate"]');
+          const angle = '#referenceTransform [name="rotation"]';
+          await click(angle);
+          await input.keyDown('Control');
+          await input.key('a');
+          await input.keyUp('Control');
+          await wc.debugger.sendCommand('Input.insertText', { text: '20' });
+          await click('#referenceTransform button[type="submit"]');
+          await until("!!document.querySelector('#referenceScene [id^=projected-ref-]')");
+          await click('[data-planet="save-edit"]');
+          await until(`document.querySelector('[data-planet="save-edit"]').hidden`);
+          const {references, referenceOrder} = await run('window.auditProject.extensions.planetAtlas');
+          const before = JSON.parse(original);
+          assert.notDeepEqual(references.whole, before.whole);
+          assert.deepEqual(references.unchanged, before.unchanged);
+          const copies = Object.values(references).filter(ref => ref.id !== 'whole' && ref.name === 'whole');
+          assert.equal(copies.length, 0);
+          assert.equal(references.whole.groundTransformed, true);
+          assert.ok(referenceOrder.includes('whole'));
+        },
+      );
       await check(
         "cropped source pixels remain correct in local editing",
         async () => {
@@ -361,7 +586,20 @@ app.on("browser-window-created", (_, win) =>
           );
           await wait(500);
           const color = await run(
-            `(async()=>{const e=document.querySelector('#referenceScene image'),i=new Image();i.src=e.getAttribute('href');await i.decode();const c=document.createElement('canvas');c.width=c.height=1;c.getContext('2d').drawImage(i,0,0,1,1);return Array.from(c.getContext('2d').getImageData(0,0,1,1).data)})()`,
+            `(async()=>{
+              const e=document.querySelector('#referenceScene [data-reference-id="quadrants"]');
+              const {width,height}=document.querySelector('.planet-globe').__planetEditProbe().extent;
+              const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+              svg.setAttribute('viewBox','0 0 '+width+' '+height);
+              svg.setAttribute('width','16');svg.setAttribute('height','16');
+              svg.append(e.cloneNode(true));
+              const i=new Image();
+              i.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(new XMLSerializer().serializeToString(svg));
+              await i.decode();
+              const c=document.createElement('canvas');c.width=c.height=16;
+              const ctx=c.getContext('2d');ctx.drawImage(i,0,0);
+              return Array.from(ctx.getImageData(8,8,1,1).data);
+            })()`,
           );
           await shot("local-crop-quadrant");
           assert.ok(

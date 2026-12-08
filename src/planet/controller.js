@@ -16,6 +16,7 @@ import {mercatorSelection} from './edit-window.js';
 
 import { reprojectProject } from "./reproject.js";
 import { prepareCropReferences } from "./crop-references.js";
+import { clipPlanarReference, referenceCropBounds } from './svg-reference-crop.js';
 import { GlobeView } from "./globe.js";
 import {
   isPlanet,
@@ -61,6 +62,8 @@ import {
   RasterTextureStore,
 } from "./raster-renderer.js";
 import { projectedRasterFrame } from "./raster-geography.js";
+import { rasterBitmapSize } from '../editor/render/raster-detail.js';
+import { rasterProjectionSource } from './raster-detail-projection.js';
 import { osmZoom, settings } from "../editor/state/settings.js";
 import { renderQualityScale } from "../editor/state/interface-components.js";
 import { PlanetVectorClient } from "./vector-client.js";
@@ -84,6 +87,7 @@ export function installPlanet({
   onCameraState = () => {},
   setPlanetMode = () => {},
   setPlanetReferenceEditing = () => {},
+  referenceInspectorOpen = () => false,
   selectReference = () => {},
   getReferenceSelection = () => null,
   refreshPanels = () => {},
@@ -320,6 +324,17 @@ export function installPlanet({
     materialTail = job.catch(() => {});
     return job;
   }
+  function materializationSize(box) {
+    const scale = Math.min(2048 / Math.max(1, box.w), 2048 / Math.max(1, box.h));
+    return { scale, width: Math.max(1, Math.round(box.w * scale)), height: Math.max(1, Math.round(box.h * scale)) };
+  }
+  async function materializeRasterReference(reference, planet, box) {
+    const data = await materializeReference(reference, planet, box);
+    const original = reference.geo?.sourceData || reference.data;
+    if (box.polarPolygon || reference.groundTransformed || !original || original.startsWith('data:image/svg')) return { data };
+    const size = reference.rasterSource || await rasterBitmapSize(original);
+    return { data, ...rasterProjectionSource(reference, planet, box, size, materializationSize(box)) };
+  }
   async function renderMaterializedReference(reference, planet, box) {
     if (!materialGPU) {
       materialGPU = new THREE.WebGLRenderer({
@@ -332,15 +347,10 @@ export function installPlanet({
       materialGPU.setClearColor(0x000000, 0);
       materialRasters = new GeographicRasterScene(materialGPU, textureStore);
     }
-    const factor = Math.min(
-        2048 / Math.max(1, box.w),
-        2048 / Math.max(1, box.h),
-      ),
-      width = Math.max(1, Math.round(box.w * factor)),
-      height = Math.max(1, Math.round(box.h * factor));
+    const { scale: factor, width, height } = materializationSize(box);
     materialGPU.setSize(width, height, false);
     await materialRasters.setLayers(
-      [{ id: "materialize", reference, opacity: 1 }],
+      [{ id: "materialize", reference, opacity: 1, image: reference.geo?.sourceData || reference.previewData }],
       planet,
     );
     materialRasters.updateFlat(box, planet);
@@ -399,7 +409,7 @@ export function installPlanet({
       textureStore.prune(
         new Set(
           items.map(
-            (item) => item.reference?.geo?.sourceData || item.reference?.data,
+            (item) => item.reference?.geo?.sourceData || item.reference?.previewData || item.reference?.data,
           ),
         ),
       );
@@ -436,7 +446,9 @@ export function installPlanet({
           zIndex: "0",
         });
         viewport.insertBefore(canvas, flatImage);
-        flatRasters = new GeographicRasterScene(flatGPU, textureStore);
+        flatRasters = new GeographicRasterScene(flatGPU, textureStore, () => {
+          if (!globeMode() && isPlanet(getProject())) requestAnimationFrame(refreshRasterLayers);
+        });
       }
       const pixelRatio = Math.min(devicePixelRatio || 1, 1.5) * renderQualityScale(settings(p));
       if (flatGPU.getPixelRatio() !== pixelRatio) flatGPU.setPixelRatio(pixelRatio);
@@ -474,6 +486,8 @@ export function installPlanet({
   }
   host.__planetRenderProbe = () => ({
     flatUploads: flatRasters?.uploads || 0,
+    flatRasterDetails: flatRasters
+      ? [...flatRasters.layers.values()].filter(layer => layer.detailTexture && layer.mesh.visible).length : 0,
     globeUploads: globe?.rasters.uploads || 0,
     decoded: textureStore.decoded,
     sourceImages: textureStore.images.size,
@@ -996,7 +1010,7 @@ export function installPlanet({
           safeName = htmlText(name),
           key = referenceLayerKey(ref.sourceReferenceId || ref.id),
           isHidden = baseHidden || hidden.has(key) || ref.visible === false;
-        return `<div draggable="true" class="layer ${isHidden || (view && view !== key && view !== planetBaseGroup) ? "off" : ""}" data-planet-reference="${id}" data-reference-layer="${id}"><span class="swatch polygon" style="--swatch:${swatch(ref.geo ? "geo" : ref.kind)}"></span><span class="layer-name" title="${safeName}">${safeName}</span>${referenceAction(ref)}</div>`;
+        return `<div class="layer ${isHidden || (view && view !== key && view !== planetBaseGroup) ? "off" : ""}" data-planet-reference="${id}" data-reference-layer="${id}" data-reference-family="${htmlText(ref.sourceReferenceId || ref.id)}"><span class="swatch polygon" style="--swatch:${swatch(ref.geo ? "geo" : ref.kind)}"></span><span class="layer-name" title="${safeName}" ${ref.name || ref.fileName ? 'data-no-translate' : ''}>${safeName}</span>${referenceAction(ref)}</div>`;
       })
       .join("");
     // Keep the exact layer-section/layer structure used by the plane editor.
@@ -1009,179 +1023,34 @@ export function installPlanet({
     list.innerHTML = dataSection + baseSection;
     if (mobile) refreshAndroidLayerColumns(list);
   }
-  // Reuse the plane layer drag interaction for planet bottom maps. The order
-  // is persisted in the atlas and is also used by planetWindow(), so the row
-  // order and visual occlusion order cannot diverge.
-  const planetLayerList = document.getElementById("layerList");
-  if (planetLayerList?.dataset.reorderHandlersInstalled === "true") return;
-  if (planetLayerList)
-    planetLayerList.dataset.reorderHandlersInstalled = "true";
-  let planetDragSource = null,
-    planetDragTarget = null,
-    planetDragAfter = false;
-  const clearPlanetDrag = () => {
-    planetLayerList
-      ?.querySelectorAll(".reorder-source,.reorder-before,.reorder-after")
-      .forEach((row) =>
-        row.classList.remove(
-          "reorder-source",
-          "reorder-before",
-          "reorder-after",
-        ),
-      );
-    planetDragSource = planetDragTarget = null;
-  };
-  planetLayerList?.addEventListener("dragstart", (event) => {
-    const row = event.target.closest("[data-planet-reference]");
-    if (!row || event.target.closest("button,input"))
-      return event.preventDefault();
-    planetDragSource = row.dataset.planetReference;
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", planetDragSource);
-    requestAnimationFrame(() => row.classList.add("reorder-source"));
-  });
-  planetLayerList?.addEventListener("dragover", (event) => {
-    const row = event.target.closest("[data-planet-reference]");
-    if (
-      !planetDragSource ||
-      !row ||
-      row.dataset.planetReference === planetDragSource
-    )
-      return;
-    event.preventDefault();
-    planetLayerList
-      .querySelectorAll(".reorder-before,.reorder-after")
-      .forEach((item) =>
-        item.classList.remove("reorder-before", "reorder-after"),
-      );
-    planetDragTarget = row.dataset.planetReference;
-    const rect = row.getBoundingClientRect();
-    planetDragAfter = event.clientY > rect.top + rect.height / 2;
-    row.classList.add(planetDragAfter ? "reorder-after" : "reorder-before");
-  });
-  planetLayerList?.addEventListener("drop", (event) => {
-    if (!planetDragSource || !planetDragTarget) return clearPlanetDrag();
-    event.preventDefault();
-    const source = planetDragSource,
-      target = planetDragTarget,
-      after = planetDragAfter;
-    clearPlanetDrag();
-    edit(() => {
-      const atlas = planetAtlas(getProject()),
-        order = [
-          ...(atlas.referenceOrder || Object.keys(atlas.references || {})),
-        ].filter((id) => atlas.references[id] && id !== source);
-      const at = order.indexOf(target);
-      order.splice(Math.max(0, at + Number(after)), 0, source);
-      atlas.referenceOrder = order;
-    }, "调整星球底图顺序");
-  });
-  planetLayerList?.addEventListener("dragend", clearPlanetDrag);
-  // Native dragging is unreliable for rows that contain action buttons in
-  // Electron. Mirror the plane sidebar's pointer fallback so bottom-map rows
-  // can be reordered with the same gesture in planet overview.
-  let planetPointerDrag = null;
-  const planetPointerClear = () => {
-    if (
-      planetPointerDrag?.row?.hasPointerCapture?.(planetPointerDrag.pointerId)
-    )
-      planetPointerDrag.row.releasePointerCapture(planetPointerDrag.pointerId);
-    planetPointerDrag = null;
-    clearPlanetDrag();
-  };
-  planetLayerList?.addEventListener("pointerdown", (event) => {
-    const row = event.target.closest("[data-planet-reference]");
-    if (!row || event.button !== 0 || event.target.closest("button,input"))
-      return;
-    planetPointerDrag = {
-      row,
-      pointerId: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      moved: false,
-    };
-    row.setPointerCapture?.(event.pointerId);
-  });
-  planetLayerList?.addEventListener("pointermove", (event) => {
-    if (!planetPointerDrag || event.pointerId !== planetPointerDrag.pointerId)
-      return;
-    if (
-      !planetPointerDrag.moved &&
-      Math.hypot(
-        event.clientX - planetPointerDrag.x,
-        event.clientY - planetPointerDrag.y,
-      ) < 4
-    )
-      return;
-    planetPointerDrag.moved = true;
-    planetDragSource = planetPointerDrag.row.dataset.planetReference;
-    const element = document.elementFromPoint(event.clientX, event.clientY);
-    const row = element?.closest?.("[data-planet-reference]");
-    if (
-      !row ||
-      !planetLayerList.contains(row) ||
-      row.dataset.planetReference === planetDragSource
-    )
-      return;
-    planetDragTarget = row.dataset.planetReference;
-    const rect = row.getBoundingClientRect();
-    planetDragAfter = event.clientY > rect.top + rect.height / 2;
-    planetLayerList
-      .querySelectorAll(".reorder-before,.reorder-after")
-      .forEach((item) =>
-        item.classList.remove("reorder-before", "reorder-after"),
-      );
-    row.classList.add(planetDragAfter ? "reorder-after" : "reorder-before");
-    event.preventDefault();
-  });
-  planetLayerList?.addEventListener("pointerup", (event) => {
-    if (!planetPointerDrag || event.pointerId !== planetPointerDrag.pointerId)
-      return;
-    if (!planetPointerDrag.moved || !planetDragSource || !planetDragTarget)
-      return planetPointerClear();
-    const source = planetDragSource,
-      target = planetDragTarget,
-      after = planetDragAfter;
-    planetPointerClear();
-    edit(() => {
-      const atlas = planetAtlas(getProject()),
-        order = [
-          ...(atlas.referenceOrder || Object.keys(atlas.references || {})),
-        ].filter((id) => atlas.references[id] && id !== source);
-      const at = order.indexOf(target);
-      order.splice(Math.max(0, at + Number(after)), 0, source);
-      atlas.referenceOrder = order;
-    }, "调整星球底图顺序");
-  });
-  planetLayerList?.addEventListener("pointercancel", planetPointerClear);
   function refresh() {
-    const p = getProject(),
-      enabled = isPlanet(p) || editingLocal();
+    const p = getProject();
     if (editSession && p !== editSession.planet && p.id !== editSession.localId)
       editSession = null;
-    setPlanetMode(isPlanet(p) && !editingLocal());
-    setPlanetReferenceEditing(
-      isPlanet(p) && !editingLocal() && !!getReferenceSelection(),
-    );
+    const localEdit = editingLocal(), enabled = isPlanet(p) || localEdit;
+    const isOverview = isPlanet(p) && !localEdit;
+    const showInspector = isOverview && !!getReferenceSelection() && referenceInspectorOpen();
+    viewport.classList.toggle("planet-local-edit", localEdit);
+    setPlanetMode(isOverview);
+    setPlanetReferenceEditing(showInspector);
     // The controller can refresh before the main panel rebuild (notably after
     // importing a GeoTIFF). Keep the workspace layout class in sync here so
     // the planar inspector never reserves a 300px column in planet overview.
     document.body.classList.toggle(
       "planet-workspace",
-      isPlanet(p) && !editingLocal(),
+      isOverview,
     );
     document.body.classList.toggle(
       "planet-overview",
-      isPlanet(p) && !editingLocal(),
+      isOverview,
     );
     document.body.classList.toggle(
       "planet-reference-editing",
-      isPlanet(p) && !editingLocal() && !!getReferenceSelection(),
+      showInspector,
     );
     const inspector = document.querySelector(".inspector");
     if (inspector)
-      inspector.hidden =
-        isPlanet(p) && !editingLocal() && !getReferenceSelection();
+      inspector.hidden = isOverview && !showInspector;
     renderPlanetLayers(p);
     updateWorldSurface();
     drawFlatReferenceFrame();
@@ -1600,7 +1469,7 @@ export function installPlanet({
           box,
           update,
           (ref, box) =>
-            materializeReference(
+            materializeRasterReference(
               planetAtlas(getProject()).references[ref.id],
               projection,
               box,
@@ -1657,28 +1526,36 @@ export function installPlanet({
           if (!svgSources.has(source.refId)) svgSources.set(source.refId,[]);
           svgSources.get(source.refId).push({key:source.key,category:f.category,local:localFeatureIds.has(f.id)});
         }
-        // The normal editor renders references as ordinary SVG images.  Atlas
-        // references, however, are geographic meshes and GeoTIFFs may carry
-        // a source raster in a different projection.  Materialize every
-        // visible mesh into one local-window image before loading the editor;
-        // this keeps the local canvas in Mercator projection and avoids
-        // drawing a global reference at its old coordinates (which previously
-        // left only thin strips in the edit view).  The geographic metadata is
-        // retained so writeback can rebuild the atlas reference and preserve
-        // the original GeoTIFF source for later polar/globe rendering.
-        const referenceMaterializations = {};
+        // The planar editor needs each reference in local Mercator units.
+        // Crop affine images in source coordinates and rasterize only the
+        // intersecting footprint of projected basemaps. The atlas keeps
+        // the original geographic sources for writeback.
+        const referenceMaterializations = {}, references = [];
+        const localBox = { x: 0, y: 0, w: result.extent.width, h: result.extent.height };
+        const workspaceScale = result.extensions.planetWorkspaceScale || 1;
         for (const reference of result.references) {
+          const bounds = referenceCropBounds(reference, localBox);
+          if (!bounds) continue;
           if (!reference.projectionMesh) {
-            if (reference.svgMarkup) reference.svgRetainedSources = (svgSources.get(reference.id) || [])
+            const clipped = clipPlanarReference(reference, localBox, bounds);
+            if (clipped.svgMarkup) clipped.svgRetainedSources = (svgSources.get(reference.id) || [])
               .filter(source => !source.local).map(({ key, category }) => ({ key, category }));
             referenceMaterializations[reference.id] = {
-              ...referenceMaterialization(reference),
-              whole: true,
+              ...referenceMaterialization(clipped),
+              whole: bounds.whole,
             };
+            references.push(clipped);
             continue;
           }
           const original = planetAtlas(project).references[reference.id];
-          const data = await materializeReference(original, planet, box);
+          const imageBox = {
+            x: box.x + bounds.x * workspaceScale,
+            y: box.y + bounds.y * workspaceScale,
+            w: bounds.w * workspaceScale,
+            h: bounds.h * workspaceScale,
+          };
+          const materialized = await materializeRasterReference(original, planet, imageBox);
+          const { data } = materialized;
           if (!data) continue;
           if (original.svgMarkup) {
             const sourceReference = { ...original };
@@ -1693,7 +1570,7 @@ export function installPlanet({
             reference.svgProjection = {
               reference: sourceReference,
               planet: { ...planet },
-              box: { ...box },
+              box: imageBox,
               retainedSources: (svgSources.get(reference.id)||[]).filter(s=>!s.local)
                 .map(({key,category})=>({key,category})),
             };
@@ -1705,10 +1582,10 @@ export function installPlanet({
           Object.assign(reference, {
             data,
             previewData: undefined,
-            x: 0,
-            y: 0,
-            width: result.extent.width,
-            height: result.extent.height,
+            x: bounds.x,
+            y: bounds.y,
+            width: bounds.w,
+            height: bounds.h,
             rotation: 0,
             shearX: 0,
             shearY: 0,
@@ -1728,9 +1605,16 @@ export function installPlanet({
           delete reference.planetPosition;
           delete reference.planetWidth;
           delete reference.planetHeight;
-          referenceMaterializations[reference.id] =
-            referenceMaterialization(reference);
+          delete reference.rasterData;
+          delete reference.rasterSource;
+          Object.assign(reference, materialized);
+          referenceMaterializations[reference.id] = {
+            ...referenceMaterialization(reference),
+            whole: bounds.whole,
+          };
+          references.push(reference);
         }
+        result.references = references;
         result.extensions.planetOrigin = {
           planet: structuredClone(planet),
           box,
@@ -1883,11 +1767,7 @@ export function installPlanet({
   function selectReferenceGeo(geo) {
     const ref = referenceAt(geo);
     if (!ref) return false;
-    if (ref.id !== getReferenceSelection()) {
-      selectReference(ref.id);
-      setPlanetReferenceEditing(true);
-      refreshPanels();
-    }
+    if (ref.id !== getReferenceSelection()) selectReference(ref.id);
     return true;
   }
   function beginReferenceDrag(geo, event) {
@@ -1904,9 +1784,6 @@ export function installPlanet({
       pointerId: event.pointerId,
       screen: { x: event.clientX, y: event.clientY },
       handle: ref === selected && handle || 'move' };
-    // Opening the inspector resizes the viewport. Defer selection until the
-    // gesture ends so pressing an unselected picture doesn't move it away
-    // from the cursor before the user has dragged a single pixel.
     return true;
   }
   function finishReferenceDrag(geo, event) {
@@ -1929,22 +1806,7 @@ export function installPlanet({
       const { frame, box, mesh } = drag.data;
       const transform = groundDrag(frame, params(), box, drag.handle, drag.start, geo, event?.shiftKey);
       const committed = edit(() => commitReferenceTransform(ref, mesh, transform), "变换图片", { planetReferenceId: ref.id });
-      if (committed && drag.id !== getReferenceSelection()) {
-        const anchor = !globeMode() && event && {
-          point: projectCoordinate(geo.longitude, geo.latitude, params()),
-          scale: map.getBoundingClientRect().width / getView().w,
-        };
-        selectReference(drag.id);
-        if (anchor) {
-          const rect = map.getBoundingClientRect();
-          const { x, y } = referencePointer(event, rect);
-          if (x >= 0 && x <= rect.width && y >= 0 && y <= rect.height)
-            setView({
-              x: anchor.point.x + (rect.width / 2 - x) / anchor.scale,
-              y: anchor.point.y + (rect.height / 2 - y) / anchor.scale,
-            }, rect.width / anchor.scale);
-        }
-      }
+      if (committed && drag.id !== getReferenceSelection()) selectReference(drag.id);
       if (!committed && drag.preview) refreshReferencePreview();
     } catch (error) {
       notify(error.message);
@@ -2633,6 +2495,24 @@ export function installPlanet({
       return file.onchange();
     },
     toMap,
+    imageImportAnchor(placement) {
+      const fraction = placement === 'view' ? 0.5 : 0;
+      if (!globeMode() || !globe) {
+        const { x, y, w, h } = getView();
+        return geographicCoordinate({ x: x + w * fraction, y: y + h * fraction }, params());
+      }
+      const rect = globe.renderer.domElement.getBoundingClientRect();
+      const at = f => globe.pick({ clientX: rect.left + rect.width * f, clientY: rect.top + rect.height * f }, rect);
+      const anchor = at(fraction);
+      if (anchor) return anchor;
+      let outside = fraction, inside = 0.5;
+      for (let i = 0; i < 20; i++) {
+        const middle = (outside + inside) / 2;
+        if (at(middle)) inside = middle;
+        else outside = middle;
+      }
+      return at(inside) || { longitude: globe.longitude, latitude: globe.latitude };
+    },
     touchGlobeMeasurement(event, commit) {
       if (!globe || !globeMode()) return false;
       const point = event && globe.pick(event);
@@ -2713,7 +2593,7 @@ export function installPlanet({
     async prepareMapExport({ projection, box }, update) {
       const project = getProject(), subset = planetWindow(project, box, { projection });
       const prepared = await prepareCropReferences(subset, box, update, (ref, area) =>
-        materializeReference(planetAtlas(project).references[ref.id], projection, area));
+        materializeRasterReference(planetAtlas(project).references[ref.id], projection, area));
       const result = cropMap(prepared, box);
       result.name = project.name;
       return result;
@@ -2721,19 +2601,14 @@ export function installPlanet({
     importPlanarMap() { filePurpose = 'import'; file.click(); },
     writeBackFile() { filePurpose = 'replace'; file.click(); },
     refreshMeasurement: () => globe?.requestRender(),
-    selectReference(id) {
+    selectReference(id, options) {
       if (
         !isPlanet(getProject()) ||
         editingLocal() ||
         !planetAtlas(getProject()).references[id]
       )
         return false;
-      selectReference(id);
-      // Overview sidebars are normally collapsed in planet mode.  Selecting
-      // a basemap must immediately open the planet transform inspector; the
-      // callback alone only changes selection state and does not run the
-      // controller refresh cycle.
-      setPlanetReferenceEditing(true);
+      selectReference(id, options);
       return true;
     },
     referenceControls: planetReferenceControls,

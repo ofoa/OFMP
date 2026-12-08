@@ -31,7 +31,7 @@ export function layerMarkup(p, {
     const isHidden = hidden.has(key) || hidden.has(group);
     const isLocked = locked.has(key) || referenceLocked(p, reference);
     const noun = reference.kind === 'vector' ? 'SVG 素材' : '图片';
-    return `<div class="layer ${isHidden ? 'off' : ''}" data-reference-layer="${esc(reference.id)}"><span class="swatch polygon" style="--swatch:#8c9fb2"></span><span class="layer-name" title="${esc(reference.name)}">${esc(reference.name)}</span><button data-action="edit" title="调整${noun}">✎</button><button data-action="remove" title="删除${noun}">×</button><button data-action="visible" title="显示或隐藏">${eyeIcon(!isHidden)}</button><button data-action="lock" title="锁定或解锁">${lockIcon(isLocked)}</button><button data-action="view" class="${viewOnly === key ? 'on' : ''}" title="仅查看此${noun}">${viewOnly === key ? '◉' : '◎'}</button><button data-action="opacity" title="不透明度">${opacityIcon(layerOpacity(p, key))}</button></div>`;
+    return `<div class="layer ${isHidden ? 'off' : ''}" data-reference-layer="${esc(reference.id)}"><span class="swatch polygon" style="--swatch:#8c9fb2"></span><span class="layer-name" title="${esc(reference.name)}" data-no-translate>${esc(reference.name)}</span><button data-action="edit" title="调整${noun}">✎</button><button data-action="remove" title="删除${noun}">×</button><button data-action="visible" title="显示或隐藏">${eyeIcon(!isHidden)}</button><button data-action="lock" title="锁定或解锁">${lockIcon(isLocked)}</button><button data-action="view" class="${viewOnly === key ? 'on' : ''}" title="仅查看此${noun}">${viewOnly === key ? '◉' : '◎'}</button><button data-action="opacity" title="不透明度">${opacityIcon(layerOpacity(p, key))}</button></div>`;
   }).join('');
   const vectors = p.references.filter(reference => reference.kind === 'vector' &&
     matchesSearchText([reference.name, 'SVG'], term, config));
@@ -90,7 +90,7 @@ function matchesPictures(term, config, name = '') {
 
 function pictureReferences(project, term, config) {
   return project.references.filter((reference) => referenceGroupKey(reference) === REFERENCE_GROUP &&
-    matchesPictures(term, config, reference.name));
+    matchesPictures(term, config, reference.name)).reverse();
 }
 
 export function layerTabGroups(p, { domains = null, query = '' } = {}) {

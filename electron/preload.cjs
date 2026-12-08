@@ -46,6 +46,10 @@ contextBridge.exposeInMainWorld('desktop', {
   writeClipboard: (text) => ipcRenderer.invoke('clipboard-write', text),
   readClipboardImage: () => ipcRenderer.invoke('clipboard-image'),
   decodeGeoTIFF: (data, mode) => ipcRenderer.invoke('decode-geotiff', data, mode),
+  previewRaster: (data) => ipcRenderer.invoke('raster-preview', data),
+  openRasterSource: (data, format) => ipcRenderer.invoke('raster-source-open', data, format),
+  closeRasterSource: (id) => ipcRenderer.invoke('raster-source-close', id),
+  readRasterWindow: (id, window) => ipcRenderer.invoke('raster-window-read', id, window),
   readClipboard: () => ipcRenderer.invoke('clipboard-read'),
 });
 

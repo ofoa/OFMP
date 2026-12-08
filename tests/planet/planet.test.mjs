@@ -877,8 +877,10 @@ test('edited pixels from a local materialization never inherit the full basemap 
   };
   replacePlanetArea(p, local, box);
   const edited = Object.values(p.extensions.planetAtlas.references)
-    .find((item) => item.sourceReferenceId === 'world-raster');
+    .find((item) => item.id !== 'world-raster');
   assert.ok(edited);
+  assert.equal(edited.sourceReferenceId, edited.id);
+  assert.equal(p.extensions.planetAtlas.references['world-raster'].geographicCutouts, undefined);
   assert.equal(edited.data, reference.data);
   assert.ok(edited.geoBounds.east - edited.geoBounds.west < 11);
   assert.ok(edited.geoBounds.north - edited.geoBounds.south < 9);
@@ -1032,8 +1034,10 @@ test('rotated and sheared edited raster uses its local transformed geographic fo
   replacePlanetArea(p, local, box);
   const original=p.extensions.planetAtlas.references.editable;
   assert.equal(original.data,'data:image/png;base64,ORIGINAL','local transform must preserve the source outside its window');
-  const patch=Object.values(p.extensions.planetAtlas.references).find(r=>r.id!=='editable'&&r.sourceReferenceId==='editable');
+  const patch=Object.values(p.extensions.planetAtlas.references).find(r=>r.id!=='editable');
   assert.ok(patch,'the transformed local raster is a separate patch');
+  assert.equal(patch.sourceReferenceId, patch.id);
+  assert.equal(original.geographicCutouts, undefined);
   const bounds = patch.geoBounds;
   assert.ok(Math.abs(bounds.west - Math.min(...corners.map((point) => point.longitude))) < 1e-7);
   assert.ok(Math.abs(bounds.east - Math.max(...corners.map((point) => point.longitude))) < 1e-7);

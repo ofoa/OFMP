@@ -11,6 +11,109 @@ import {
   referenceMaterialization,
 } from "../../src/planet/atlas.js";
 import { cropMap } from "../../src/planet/transfer.js";
+import { clipPlanarReference } from "../../src/planet/svg-reference-crop.js";
+
+test('a planar image crops at each crossed selection edge and preserves source coordinates', () => {
+  const box = { x: 10, y: 10, w: 100, h: 100 };
+  const image = { x: 20, y: 20, width: 40, height: 40, crop: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } };
+  assert.equal(clipPlanarReference(image, box), image);
+  assert.equal(clipPlanarReference({ ...image, x: -40 }, box), null);
+  for (const [position, geometry, crop] of [
+    [{ x: -10 }, [10, 20, 20, 40], [0.5, 0.25, 0.25, 0.5]],
+    [{ x: 90 }, [90, 20, 20, 40], [0.25, 0.25, 0.25, 0.5]],
+    [{ y: -10 }, [20, 10, 40, 20], [0.25, 0.5, 0.5, 0.25]],
+    [{ y: 90 }, [20, 90, 40, 20], [0.25, 0.25, 0.5, 0.25]],
+  ]) {
+    const actual = clipPlanarReference({ ...image, ...position }, box);
+    assert.deepEqual([actual.x, actual.y, actual.width, actual.height], geometry);
+    assert.deepEqual([actual.crop.x, actual.crop.y, actual.crop.w, actual.crop.h], crop);
+  }
+});
+
+test('local writeback replaces an edited whole image and leaves unchanged images alone', () => {
+  const p = createPlanet();
+  const box = { x: p.extent.width / 2, y: p.extent.height / 2, w: 2000, h: 2000 };
+  p.references = [
+    { id: 'other', name: 'Other image', data: 'other', x: box.x + 750, y: box.y + 100, width: 300, height: 300 },
+    { id: 'base', name: 'Original image', data: 'source', x: box.x + 200, y: box.y + 100, width: 300, height: 300 },
+  ];
+  archivePlanetEdits(p);
+  const atlas = p.extensions.planetAtlas;
+  const before = structuredClone(atlas.references);
+  const write = (change) => {
+    const edited = planetWindow(p, box, { local: true, detached: true });
+    edited.extensions.planetOrigin = {
+      editMode: 'full-geometry',
+      materializedReferenceIds: edited.references.map(reference => reference.id),
+      referenceMaterializations: Object.fromEntries(edited.references.map(reference =>
+        [reference.id, { ...referenceMaterialization(reference), whole: true }])),
+    };
+    change?.(edited);
+    replacePlanetArea(p, edited, box);
+  };
+  write(edited => {
+    const base = edited.references.find(reference => reference.id === 'base');
+    Object.assign(base, { x: base.x + 120, name: 'Edited image', crop: { x: 0.2, y: 0, w: 0.8, h: 1 } });
+  });
+  const copy = Object.values(atlas.references).find(reference => reference.name === 'Edited image');
+  assert.ok(copy);
+  assert.equal(copy.id, 'base');
+  assert.equal(copy.sourceReferenceId, copy.id);
+  assert.equal(copy.affineFrame.transform.x, before.base.affineFrame.transform.x + 120);
+  assert.deepEqual(copy.crop, { x: 0.2, y: 0, w: 0.8, h: 1 });
+  assert.notDeepEqual(atlas.references.base, before.base);
+  assert.deepEqual(atlas.references.other, before.other);
+  assert.deepEqual(atlas.referenceOrder, ['other', 'base']);
+  const written = structuredClone(atlas.references);
+  write();
+  assert.deepEqual(atlas.references, written);
+  assert.deepEqual(atlas.referenceOrder, ['other', 'base']);
+});
+
+for (const workflow of ['local', 'file']) {
+  test(`${workflow} writeback adopts edited image order and preserves unedited basemap slots`, () => {
+    const p = createPlanet();
+    const box = { x: p.extent.width / 2, y: p.extent.height / 2, w: 2000, h: 2000 };
+    const raster = (id, x, y) => ({ id, name: id, data: id, kind: 'image', x, y, width: 300, height: 300 });
+    p.references = [
+      raster('top', box.x + 200, box.y + 300),
+      raster('outside', box.x + 4500, box.y + 300),
+      raster('bottom', box.x + 200, box.y + 300),
+    ];
+    archivePlanetEdits(p);
+    const atlas = p.extensions.planetAtlas;
+    const outside = structuredClone(atlas.references.outside);
+    const sourceMesh = structuredClone(atlas.references.bottom.geographicMesh);
+    const old = planetWindow(p, box);
+    const edited = workflow === 'local'
+      ? planetWindow(p, box, { local: true, detached: true })
+      : cropMap(old, box);
+    if (workflow === 'local') {
+      edited.extensions = structuredClone(edited.extensions);
+      edited.extensions.planetOrigin = {
+        editMode: 'full-geometry',
+        materializedReferenceIds: edited.references.map(reference => reference.id),
+        referenceMaterializations: Object.fromEntries(edited.references.map(reference =>
+          [reference.id, { ...referenceMaterialization(reference), whole: true }])),
+      };
+    }
+    assert.deepEqual(edited.references.map(reference => reference.name), ['bottom', 'top']);
+    edited.references.reverse();
+    if (workflow === 'local') edited.references[1].name = 'New title';
+    replacePlanetArea(p, edited, box, old);
+    const topFirstFamilies = new Set(atlas.referenceOrder.map(id => atlas.references[id].sourceReferenceId || id));
+    assert.deepEqual([...topFirstFamilies], ['bottom', 'outside', 'top']);
+    assert.deepEqual(atlas.references.outside, outside);
+    assert.equal(atlas.references.bottom.name, workflow === 'local' ? 'New title' : 'bottom');
+    assert.equal(atlas.references.bottom.data, 'bottom');
+    assert.deepEqual(atlas.references.bottom.geographicMesh, sourceMesh);
+    if (workflow === 'file') {
+      const patches = atlas.referenceOrder.filter(id => id !== 'bottom' && atlas.references[id].sourceReferenceId === 'bottom');
+      assert.equal(patches.length, 1);
+      assert.ok(atlas.referenceOrder.indexOf(patches[0]) < atlas.referenceOrder.indexOf('outside'));
+    }
+  });
+}
 
 for (const operation of ["pixels", "move", "rotate", "scale"])
   test(
@@ -63,10 +166,10 @@ for (const operation of ["pixels", "move", "rotate", "scale"])
         "global-original",
         "local edits discarded pixels outside their window",
       );
-      assert.equal(refs.base.geographicCutouts.length, 1);
+      assert.equal(refs.base.geographicCutouts, undefined);
       const patches = Object.values(refs).filter((r) => r.id !== "base");
       assert.equal(patches.length, 1);
-      assert.equal(patches[0].sourceReferenceId, "base");
+      assert.equal(patches[0].sourceReferenceId, patches[0].id);
       assert.equal(patches[0].data, local.data);
       assert.ok(
         p.extensions.planetAtlas.referenceOrder.indexOf(patches[0].id) <

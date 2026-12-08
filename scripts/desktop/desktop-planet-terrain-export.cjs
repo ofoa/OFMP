@@ -50,7 +50,7 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
   const importFile = async (bytes, filename) => js(`(() => {
     const bytes=Uint8Array.from(atob(${JSON.stringify(Buffer.from(bytes).toString('base64'))}),c=>c.charCodeAt(0));
     const dt=new DataTransfer();dt.items.add(new File([bytes],${JSON.stringify(filename)},{type:'image/tiff'}));
-    const file=document.getElementById('fileImport');file.files=dt.files;file.dispatchEvent(new Event('change'));
+    const file=document.getElementById('fileTerrainImport');file.files=dt.files;file.dispatchEvent(new Event('change'));
   })()`);
   try {
     await fs.mkdir(output, { recursive: true });

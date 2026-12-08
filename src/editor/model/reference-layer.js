@@ -4,7 +4,20 @@ export const REFERENCE_GROUP = 'group:图片';
 export const SVG_GROUP = 'group:矢量对象';
 export const referenceGroupKey = (reference) => reference.kind === 'vector' && !reference.planetReference ? SVG_GROUP : REFERENCE_GROUP;
 export const referenceLayerKey = (id) => `reference:${id}`;
+export const referenceFamilyId = reference => reference.sourceReferenceId || reference.id;
 export const isReferenceLayerKey = (key) => typeof key === 'string' && key.startsWith('reference:');
+
+export function moveReferenceLayers(order, source, target, after, group = id => id) {
+  if (!order.includes(source) || !order.includes(target)) return order;
+  const sourceGroup = group(source), targetGroup = group(target);
+  if (sourceGroup === targetGroup) return order;
+  const moving = order.filter(id => group(id) === sourceGroup);
+  const next = order.filter(id => group(id) !== sourceGroup);
+  const index = after ? next.findLastIndex(id => group(id) === targetGroup) + 1 :
+    next.findIndex(id => group(id) === targetGroup);
+  next.splice(index, 0, ...moving);
+  return next.every((id, i) => id === order[i]) ? order : next;
+}
 
 export function referenceVisible(project, reference) {
   const layers = project.extensions?.layers || {};

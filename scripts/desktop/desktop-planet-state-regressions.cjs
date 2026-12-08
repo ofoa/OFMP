@@ -118,6 +118,75 @@ app.on("browser-window-created", (_, win) =>
       wc.setBackgroundThrottling(false);
       wc.focus();
       await wait(500);
+      await check('local edit keeps the raster and editor chrome intact during camera and window transitions', async () => {
+        await load(fixture + `
+          const atlas=p.extensions.planetAtlas, ref=atlas.references.quadrants;
+          x.fillStyle='#c824a2';x.fillRect(0,0,256,256);
+          ref.data=c.toDataURL();
+        `);
+        await click('[data-planet="edit"]');
+        const viewportPoint = (x, y) => run(`(()=>{
+          const r=document.getElementById('viewport').getBoundingClientRect();
+          return {x:r.x+r.width*${x},y:r.y+r.height*${y}};
+        })()`);
+        await input.click(await viewportPoint(.42, .4));
+        await input.click(await viewportPoint(.58, .6));
+        await input.key('Enter');
+        await until("!document.querySelector('[data-planet=save-edit]').hidden && !!document.querySelector('#referenceScene image')");
+        await until("document.getElementById('operationProgress')?.hidden!==false");
+        await run(`(()=>{
+          const map=document.getElementById('map');
+          window.localEditTransformed=false;
+          new MutationObserver(records=>{
+            if(map.style.transform || records.some(record=>record.oldValue?.includes('translate3d(')))
+              window.localEditTransformed=true;
+          }).observe(map,{attributes:true,attributeFilter:['style'],attributeOldValue:true});
+        })()`);
+        const center = await viewportPoint(.5, .5);
+        await input.wheel(center, 200);
+        await input.drag(center, { x: center.x + 32, y: center.y + 24 }, { button: 'middle', steps: 6 });
+        win.maximize();
+        await wait(350);
+        win.unmaximize();
+        await wait(350);
+        win.minimize();
+        await wait(200);
+        win.restore();
+        await wait(400);
+        const screen = await run(`(()=>{
+          const bounds=selector=>document.querySelector(selector).getBoundingClientRect().toJSON();
+          return {map:bounds('#viewport'),image:bounds('#referenceScene image'),
+            header:bounds('body > header'),left:bounds('.layers'),right:bounds('.inspector'),
+            transformed:window.localEditTransformed};
+        })()`);
+        assert.ok(screen.image.width > 60 && screen.image.height > 60, 'image remains present after resize');
+        const sample = async (x, y) => {
+          const image = await wc.capturePage({ x: Math.round(x), y: Math.round(y), width: 1, height: 1 });
+          const [b, g, r] = image.toBitmap();
+          return { r, g, b };
+        };
+        const top = Math.max(screen.map.top + 90, screen.image.top);
+        const bottom = Math.min(screen.map.bottom - 50, screen.image.bottom);
+        const left = Math.max(screen.map.left, screen.image.left);
+        const right = Math.min(screen.map.right, screen.image.right);
+        assert.ok(bottom - top > 100 && right - left > 100, 'fixture spans multiple visible rows');
+        for (const v of [.25, .5, .75]) {
+          const { r, g, b } = await sample((left + right) / 2, top + (bottom - top) * v);
+          assert.ok(r > 160 && g < 85 && b > 120, `opaque raster row ${v} has unexpected color ${r},${g},${b}`);
+        }
+        for (const part of ['header', 'left', 'right']) {
+          const region = screen[part];
+          const x = part === 'header' ? region.x + region.width * .6 : region.x + region.width * .55;
+          const y = part === 'header' ? region.y + region.height * .2 : region.y + region.height * .82;
+          const { r, g, b } = await sample(x, y);
+          assert.ok(Math.max(r, g, b) < 120, `${part} lost its own background at ${x},${y}: ${r},${g},${b}`);
+        }
+        await shot('local-edit-appearance', 'body');
+        assert.equal(screen.transformed, false, 'local edit camera transformed the entire SVG paint layer');
+        await click('[data-planet="cancel-edit"]');
+        await until("document.querySelector('[data-planet=save-edit]').hidden");
+        return screen;
+      });
       await check('Mercator crop hides the previous polar SVG frame', async () => {
         await load(fixture);
         const selectArea = async () => {

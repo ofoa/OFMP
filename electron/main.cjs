@@ -125,23 +125,25 @@ async function createEditorWindow() {
 }
 
 async function configureEditorWindow(win, welcome) {
-  const repaint = () => {
+  let repaintTimer;
+  const repaintSurface = () => {
     if (win.isDestroyed()) return;
     win.webContents.invalidate?.();
     win.webContents.send('window-restored');
-    // Windows can emit focus before its compositor has recreated the surface.
-    // A second invalidation on the following frame reliably repaints both the
-    // SVG map and the HTML toolbars without reloading the user's project.
-    setTimeout(() => {
-      if (!win.isDestroyed()) {
-        win.webContents.invalidate?.();
-        win.webContents.send('window-restored');
-      }
+  };
+  const repaint = () => {
+    if (repaintTimer === undefined) repaintSurface();
+    // Repaint again after the native surface has settled. Focus and window
+    // state events can arrive together while the surface is being recreated.
+    clearTimeout(repaintTimer);
+    repaintTimer = setTimeout(() => {
+      repaintTimer = undefined;
+      repaintSurface();
     }, 120);
   };
-  win.on('focus', repaint);
-  win.on('show', repaint);
-  win.on('restore', repaint);
+  for (const event of ['focus', 'show', 'restore', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen'])
+    win.on(event, repaint);
+  win.once('closed', () => clearTimeout(repaintTimer));
   let closing = false,
     allowClose = false,
     closeTimer,
@@ -311,6 +313,10 @@ ipcMain.handle('clipboard-image', () => {
   return image.isEmpty() ? null : image.toDataURL();
 });
 ipcMain.handle('decode-geotiff', (_, data, mode) => require('./geotiff.cjs').decodeGeoTIFF(data, mode));
+ipcMain.handle('raster-preview', (_, data) => require('./geotiff.cjs').previewRaster(data));
+ipcMain.handle('raster-source-open', (event, data, format) => require('./geotiff.cjs').openRasterSource(event.sender, data, format));
+ipcMain.handle('raster-source-close', (event, id) => require('./geotiff.cjs').closeRasterSource(event.sender, id));
+ipcMain.handle('raster-window-read', (event, id, window) => require('./geotiff.cjs').readRasterWindow(event.sender, id, window));
 ipcMain.handle('archive-properties', (_, id, descriptors) => {
   if (!Array.isArray(descriptors) || descriptors.length > 64) throw Error('存档属性索引无效');
   return planetArchive.readProperties(id, descriptors);

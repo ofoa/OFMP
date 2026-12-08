@@ -1,6 +1,68 @@
 import { category } from '../model/model.js';
 import { orderedLayers } from './layer-picker.js';
 
+export function installReferenceReorder(list, move) {
+  const selector = '.layer[data-reference-layer]';
+  let drag = null, suppressClick = false;
+  const clearTarget = () => {
+    drag?.target?.classList.remove('reorder-before', 'reorder-after');
+    if (drag) drag.target = null;
+  };
+  const clear = () => {
+    if (!drag) return;
+    clearTarget();
+    drag.row.classList.remove('reorder-source');
+    drag = null;
+  };
+  const targetAt = event => {
+    const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(selector);
+    return target && list.contains(target) && target !== drag.row &&
+      target.parentElement === drag.row.parentElement ? target : null;
+  };
+  list.addEventListener('pointerdown', event => {
+    suppressClick = false;
+    const row = event.target.closest(selector);
+    if (event.button !== 0 || !row || event.target.closest('button,input')) return;
+    // Keep the name and the rest of the list scrollable on touch screens.
+    if (event.pointerType === 'touch' && !event.target.closest('.swatch')) return;
+    clear();
+    drag = { row, pointerId: event.pointerId, x: event.clientX, y: event.clientY, target: null };
+  });
+  window.addEventListener('pointermove', event => {
+    if (event.pointerId !== drag?.pointerId) return;
+    if (!(event.buttons & 1)) return clear();
+    if (!drag.moved) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
+      drag.moved = true;
+      drag.row.classList.add('reorder-source');
+    }
+    clearTarget();
+    const target = targetAt(event);
+    if (!target) return;
+    const rect = target.getBoundingClientRect();
+    drag.target = target;
+    target.classList.add(event.clientY > rect.top + rect.height / 2 ? 'reorder-after' : 'reorder-before');
+    event.preventDefault();
+  }, true);
+  window.addEventListener('pointerup', event => {
+    if (event.pointerId !== drag?.pointerId) return;
+    const { row, moved } = drag;
+    const target = moved && targetAt(event), rect = target && target.getBoundingClientRect();
+    clear();
+    suppressClick = moved;
+    if (target) move(row.dataset.referenceLayer, target.dataset.referenceLayer, event.clientY > rect.top + rect.height / 2);
+  }, true);
+  window.addEventListener('pointercancel', event => {
+    if (event.pointerId === drag?.pointerId) clear();
+  }, true);
+  window.addEventListener('blur', clear);
+  list.addEventListener('click', event => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    event.stopImmediatePropagation();
+  }, true);
+}
+
 export function installLayerReorder(list, getProject, edit) {
   let source = null,
     target = null,

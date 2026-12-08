@@ -4,6 +4,7 @@ import {
   projectCoordinate,
   MAX_LATITUDE,
 } from "./coordinates.js";
+import { mollweideFrame, mollweideForward, mollweideInverse } from './mollweide.js';
 const proj4 = globalThis.proj4;
 proj4.defs(
   "EPSG:3395",
@@ -11,6 +12,14 @@ proj4.defs(
 );
 proj4.defs("EPSG:4490", "+proj=longlat +ellps=GRS80 +no_defs");
 export function rasterProjection(geo) {
+  const mollweide = mollweideFrame(geo.keys);
+  if (mollweide) return {
+    forward: ([x, y]) => mollweideInverse(x, y, mollweide),
+    inverse: ([longitude, latitude]) => {
+      const point = mollweideForward(longitude, latitude, mollweide);
+      return [point.x, point.y];
+    },
+  };
   const code =
     geo.keys.ProjectedCSTypeGeoKey || geo.keys.GeographicTypeGeoKey || 4326;
   if (code === 32767 && geo.keys.ProjCoordTransGeoKey === 7) {
@@ -128,6 +137,11 @@ export async function placeGeoTIFF(decoded, planet, notify, update) {
       )
         coordinates.push(projectCoordinate(longitude, latitude, planet));
     }
+  if (mollweideFrame(geo.keys)) {
+    const bounds = rasterGeographicBounds(geo);
+    coordinates.push(projectCoordinate(bounds.west, Math.min(MAX_LATITUDE, bounds.north), planet),
+      projectCoordinate(bounds.east, Math.max(-MAX_LATITUDE, bounds.south), planet));
+  }
   if (!coordinates.length) throw Error("GeoTIFF 不在墨卡托可用纬度范围内");
   const box = {
     x: Math.min(...coordinates.map((q) => q.x)),

@@ -94,10 +94,16 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     const boxDuringPan = await run(`!!document.querySelector('#overlay [fill="#3c857222"]')`);
     await input.up(blankEnd);
     assert.equal(boxDuringPan, false, 'dragging blank space in overview must not start object box selection');
-    assert.notEqual(await run("document.querySelector('.planet-globe').__planetViewportProbe().x"), initialView);
+    await until(`document.querySelector('.planet-globe').__planetViewportProbe().x !== ${initialView}`);
+    await wait(500);
     await input.click(await point(0, 63.5));
     await until("document.querySelectorAll('[data-reference-handle]').length === 9");
     assert.equal(await run("document.getElementById('freeTransformTool').disabled"), false);
+    assert.equal(await run("document.querySelector('.inspector').hidden"), true);
+    await input.keyDown('Control');
+    await input.key('f');
+    await input.keyUp('Control');
+    await until("!!document.querySelector('#referenceTransform')");
     const assertFrame = async () => {
       const actual = await run(`(() => {
         const f = document.querySelector('.planet-reference-frame');
@@ -206,7 +212,8 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     const unselectedStart = await point(unselected[0] / 1e8, unselected[1] / 1e8);
     const unselectedEnd = { x: unselectedStart.x + 35, y: unselectedStart.y - 21 };
     await input.drag(unselectedStart, unselectedEnd, { steps: 8 });
-    await until("document.body.classList.contains('planet-reference-editing')");
+    await until("__ofmpSelectionSummary().referenceSelection === 'raster'");
+    assert.equal(await run("document.querySelector('.inspector').hidden"), true);
     const dragged = (await record()).geographicMesh[144];
     const draggedPixel = await point(dragged[0] / 1e8, dragged[1] / 1e8);
     assert.ok(Math.hypot(draggedPixel.x - unselectedEnd.x, draggedPixel.y - unselectedEnd.y) < 3,
@@ -270,7 +277,17 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     await fill(field('objectTransform', 'shearY'), 12);
     await click('#objectTransform button[type="submit"]');
     assert.notEqual((await local())[0].y, after[0].y);
-    const frameHandle = await elementPoint('#overlay [data-reference-selection="free-transform"] [data-reference-handle="e"]');
+    const eastHandle = '#overlay [data-reference-selection="free-transform"] [data-reference-handle="e"]';
+    let frameHandle = await elementPoint(eastHandle);
+    const handleViewport = await run("document.getElementById('viewport').getBoundingClientRect().toJSON()");
+    if (frameHandle.x > handleViewport.right - 48) {
+      const start = await elementPoint('#viewport');
+      const dx = handleViewport.right - 72 - frameHandle.x;
+      await input.drag(start, { x: start.x + dx, y: start.y }, { button: 'middle', steps: 10 });
+      frameHandle = await elementPoint(eastHandle);
+    }
+    assert.ok(frameHandle.x > handleViewport.left && frameHandle.x + 28 < handleViewport.right,
+      'east handle and drag destination are inside the map');
     const beforeFreeDrag = await local();
     await input.drag(frameHandle, { x: frameHandle.x + 28, y: frameHandle.y }, { steps: 6 });
     assert.ok((await local())[1].x > beforeFreeDrag[1].x, 'the east handle must resize the selected railway');
@@ -304,11 +321,20 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     await fill(field('referenceTransform', 'rotation'), 20);
     await click('#referenceTransform button[type="submit"]');
     await until("!!document.querySelector('#referenceScene [id^=projected-ref-]')");
+    const original = await run('window.transformTest.p.extensions.planetAtlas.references["local-raster"]');
     await click('[data-planet="save-edit"]');
     await until(`document.querySelector('[data-planet="save-edit"]').hidden`);
-    const written = await run(`Object.values(window.transformTest.p.extensions.planetAtlas.references)
-      .map(r=>({id:r.id,source:r.sourceReferenceId,ground:r.groundTransformed,count:r.geographicMesh.length}))`);
-    assert.ok(written.some(r=>r.id==='local-raster' && r.source==='local-raster' && r.ground && r.count===289), JSON.stringify(written));
+    const written = await run(`(() => {
+      const atlas = window.transformTest.p.extensions.planetAtlas;
+      return { references: atlas.references, order: atlas.referenceOrder };
+    })()`);
+    assert.notDeepEqual(written.references['local-raster'], original);
+    const copies = Object.values(written.references).filter(r=>r.id !== 'local-raster' && r.name === original.name);
+    assert.equal(copies.length, 0);
+    const copy = written.references['local-raster'];
+    assert.equal(copy.sourceReferenceId, copy.id);
+    assert.ok(copy.groundTransformed && copy.geographicMesh.length === 289);
+    assert.ok(written.order.includes('local-raster'));
     assert.deepEqual(errors.filter(e => /THREE.WebGLProgram|OFMP edit failed/i.test(e)), []);
     console.log(JSON.stringify({ output, linkedMove: move, before, after }));
     app.exit(0);

@@ -1,4 +1,5 @@
 import { EARTH, northing } from "./coordinates.js";
+import { mollweideFrame, mollweideForward } from './mollweide.js';
 
 const rad = Math.PI / 180;
 export function sourceCoordinate(longitude, latitude, frame) {
@@ -6,6 +7,7 @@ export function sourceCoordinate(longitude, latitude, frame) {
     lat = latitude * rad,
     r = frame.radius || EARTH.radius;
   if (frame.kind === 0) return { x: longitude, y: latitude };
+  if (frame.kind === 4) return mollweideForward(longitude, latitude, frame);
   if (frame.kind === 1) {
     const e = frame.eccentricity || 0,
       s = Math.sin(lat);
@@ -93,7 +95,9 @@ export function referenceRasterFrame(reference, planet) {
       ),
       size = geo.size;
     let frame;
-    if ([4326, 4490].includes(code)) frame = { kind: 0 };
+    const mollweide = mollweideFrame(geo.keys);
+    if (mollweide) frame = mollweide;
+    else if ([4326, 4490].includes(code)) frame = { kind: 0 };
     else if ([3857, 3395].includes(code))
       frame = {
         kind: 1,

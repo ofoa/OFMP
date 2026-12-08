@@ -854,6 +854,16 @@ body.planet-overview #map {
 .layer.reorder-after::after {
   bottom: 0;
 }
+.layer[data-reference-layer] > .swatch { touch-action: none; cursor: grab; }
+.layer[data-reference-layer] > .layer-name { touch-action: manipulation; user-select: none; }
+.layers .layer > input.reference-layer-name-editor {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  padding: 2px 4px;
+  cursor: text;
+  user-select: text;
+}
 .layer-index {
   user-select: text;
   cursor: text;

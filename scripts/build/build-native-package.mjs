@@ -18,9 +18,10 @@ if (platform === 'darwin' && process.env.OFMP_USE_PREBUILT_GEOMETRY === '1') {
 }
 const { directories, files } = JSON.parse(await fs.readFile('scripts/build/runtime-exclusions.json', 'utf8'));
 const excluded = new Set(files);
-// The renderer uses vendored copies. Only the main-process GeoTIFF decoder resolves npm modules.
+// Image decoders run in the main process. The renderer uses vendored copies.
 const runtimeModules = new Set(['geotiff', '@petamoriken', 'lerc', 'pako',
-  'parse-headers', 'quick-lru', 'web-worker', 'xml-utils', 'zstddec']);
+  'parse-headers', 'quick-lru', 'web-worker', 'xml-utils', 'zstddec',
+  'sharp', '@img', 'detect-libc', 'semver']);
 
 const electronVersion=JSON.parse(await fs.readFile('node_modules/electron/package.json','utf8')).version;
 let electronZipDir=process.env.ELECTRON_ZIP_DIR;

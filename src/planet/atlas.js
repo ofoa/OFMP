@@ -13,18 +13,20 @@ import { polarMode } from "./polar.js";
 import { nodeGeographic } from "./reproject.js";
 import { cropMap, importMap, transformFeatureFrame, transferPlatformLayout, matchingMapPlacement, overlappingMapPlacement, savePlacementWorkspace, restorePlacementOrder, placementProjection, placementMatchesProjection, writePlacementLayerStyles } from "./transfer.js";
 import { planetRoadScale, transformRoadMetrics } from './road-metrics.js';
-import { rasterGeographicBounds } from "./geotiff.js";
+import { rasterGeographicBounds, rasterGeographicMesh } from "./geotiff.js";
 import { category } from '../editor/model/model.js';
 import { geometryVisibleAtZoom } from '../editor/render/tiles.js';
 import { withStyleResolutionCache } from '../editor/model/style-resolver.js';
 import { osmZoom } from '../editor/state/settings.js';
 import { smartMemberParts } from '../smart-roads/model/smart-member.js';
 import { windowScatterCoverage, writeScatterCoverage } from './scatter-coverage.js';
+import { referenceFamilyId } from '../editor/model/reference-layer.js';
 
 // Planet data is geographic and independent of the SVG editor's metre-sized
 // canvas. The editor only materializes a small, disposable projected window.
 const QUANTUM = 1e8; // about a millimetre at the equator
 const checkedRasterBounds = new WeakSet();
+const rasterMeshes = new WeakMap();
 const smartMembersByAtlas = new WeakMap();
 const projectedRoadMetrics = new WeakMap();
 const GRID = 17;
@@ -282,7 +284,7 @@ export function archivePlanetEdits(
     if (previous)
       removeIndexed(atlas, `ref:${reference.id}`, previous.geoBounds);
     const coordinates = reference.groundTransformed && reference.projectionMesh
-      ? reference.projectionMesh.points.map(point => pack(geographicCoordinate(point, planet))) : [];
+      ? reference.projectionMesh.points.map(point => pack(nodeGeographic(point, planet))) : [];
     if (!coordinates.length) for (let y = 0; y < GRID; y++)
       for (let x = 0; x < GRID; x++) {
         const point = referencePoint(
@@ -345,23 +347,28 @@ function materializationSignature(value) {
   return `${text.length}:${hash >>> 0}`;
 }
 
+function referenceMaterializationGeometry(reference) {
+  return Object.fromEntries([
+    ["x", Number(reference.x) || 0],
+    ["y", Number(reference.y) || 0],
+    ["width", Number(reference.width) || 0],
+    ["height", Number(reference.height) || 0],
+    ["rotation", Number(reference.rotation) || 0],
+    ["shearX", Number(reference.shearX) || 0],
+    ["shearY", Number(reference.shearY) || 0],
+    ["flipX", !!reference.flipX],
+    ["flipY", !!reference.flipY],
+    ["groundTransformed", !!reference.groundTransformed],
+  ]);
+}
+
 export function referenceMaterialization(reference) {
   return {
     sourceReferenceId: reference.sourceReferenceId || reference.id,
     dataSignature: materializationSignature(reference.data),
     previewDataSignature: materializationSignature(reference.previewData),
-    geometry: Object.fromEntries([
-      ["x", Number(reference.x) || 0],
-      ["y", Number(reference.y) || 0],
-      ["width", Number(reference.width) || 0],
-      ["height", Number(reference.height) || 0],
-      ["rotation", Number(reference.rotation) || 0],
-      ["shearX", Number(reference.shearX) || 0],
-      ["shearY", Number(reference.shearY) || 0],
-      ["flipX", !!reference.flipX],
-      ["flipY", !!reference.flipY],
-      ["groundTransformed", !!reference.groundTransformed],
-    ]),
+    clipSignature: JSON.stringify([reference.crop || null, reference.clipPolygon || null]),
+    geometry: referenceMaterializationGeometry(reference),
   };
 }
 
@@ -373,10 +380,12 @@ function materializationUnchanged(reference, baseline) {
       baseline.previewDataSignature ??
       materializationSignature(baseline.previewData),
     geometry = baseline.geometry || {},
-    current = referenceMaterialization(reference).geometry;
+    current = referenceMaterializationGeometry(reference);
   return (
     materializationSignature(reference.data) === dataSignature &&
     materializationSignature(reference.previewData) === previewDataSignature &&
+    (!Object.hasOwn(baseline, 'clipSignature') || baseline.clipSignature ===
+      JSON.stringify([reference.crop || null, reference.clipPolygon || null])) &&
     Object.keys(current).every((key) =>
       typeof current[key] === "boolean"
         ? current[key] === !!geometry[key]
@@ -385,13 +394,15 @@ function materializationUnchanged(reference, baseline) {
   );
 }
 
-function canonicalReference(original, local) {
+function canonicalReference(original, local, baseline) {
   const replacement = structuredClone(original),
     ignored = new Set([
       "id",
       "sourceReferenceId",
       "data",
       "previewData",
+      "rasterData",
+      "rasterSource",
       "x",
       "y",
       "width",
@@ -402,6 +413,7 @@ function canonicalReference(original, local) {
       "flipX",
       "flipY",
       "crop",
+      "clipPolygon",
       "projectionMesh",
       "projectionSource",
       "geographicMesh",
@@ -414,15 +426,51 @@ function canonicalReference(original, local) {
       "svgRetainedSources",
       "planetReference",
     ]);
+  if (baseline.whole === false) ignored.add("svgMarkup");
+  const defaults = { opacity: 1, visible: true, locked: false };
   for (const [key, value] of Object.entries(local))
     if (
       !ignored.has(key) &&
-      !(key === "opacity" && original.opacity === undefined && value === 1)
+      !(original[key] === undefined && value === defaults[key])
     )
       replacement[key] = structuredClone(value);
   replacement.id = original.id;
   replacement.sourceReferenceId = original.sourceReferenceId || original.id;
   return replacement;
+}
+
+function writeReferenceOrder(atlas, originalOrder, editedIds, overlays = new Map()) {
+  const familyOf = id => referenceFamilyId(atlas.references[overlays.get(id) || id]);
+  const order = originalOrder.filter(id => atlas.references[id]), present = new Set(order);
+  for (const id of Object.keys(atlas.references)) {
+    if (present.has(id)) continue;
+    const at = order.findIndex(key => familyOf(key) === familyOf(id));
+    order.splice(at === -1 ? order.length : at, 0, id);
+  }
+  const desired = [...new Set(editedIds.filter(id => atlas.references[id]).map(familyOf))];
+  const groups = new Map(desired.map(id => [id, []]));
+  const current = new Set();
+  for (const id of order) {
+    const family = familyOf(id);
+    if (!groups.has(family)) continue;
+    current.add(family);
+    groups.get(family).push(id);
+  }
+  if ([...current].every((family, index) => family === desired[index])) {
+    atlas.referenceOrder = order;
+    return;
+  }
+  // Use only the edited families' slots so references outside the window
+  // retain their relative position. A cropped patch travels with its source.
+  const replaced = new Set();
+  let index = 0;
+  atlas.referenceOrder = order.flatMap(id => {
+    const family = familyOf(id);
+    if (!groups.has(family)) return [id];
+    if (replaced.has(family)) return [];
+    replaced.add(family);
+    return groups.get(desired[index++]);
+  });
 }
 
 export function insertPlanetReference(project,reference,beforeId=null){
@@ -831,7 +879,12 @@ export function planetWindow(
       );
       if (!projectedPolygonHit(points, box.polarPolygon)) continue;
     }
-    const points = record.geographicMesh.map(place),
+    let mesh = record.geographicMesh;
+    if (record.geo?.sourceData && !record.groundTransformed) {
+      if (!rasterMeshes.has(record.geo)) rasterMeshes.set(record.geo, rasterGeographicMesh(record.geo));
+      mesh = rasterMeshes.get(record.geo);
+    }
+    const points = mesh.map(place),
       x = Math.min(...points.map((point) => point.x)),
       y = Math.min(...points.map((point) => point.y)),
       width = Math.max(...points.map((point) => point.x)) - x,
@@ -1198,13 +1251,14 @@ function replaceProjectArea(project, edited, box, preparedOld = null) {
               : null,
           unchanged =
             canonicalId && materializationUnchanged(local, baseline)
-              ? canonicalReference(originalReferences[canonicalId], local)
+              ? canonicalReference(originalReferences[canonicalId], local, baseline)
               : null;
         return {
           local,
           canonicalId,
           unchanged,
-          partial: !!canonicalId && !!baseline && !baseline.whole && !unchanged,
+          overlay: !!canonicalId && !!baseline && !baseline.whole && !unchanged &&
+            originalReferences[canonicalId].kind !== 'vector' && !originalReferences[canonicalId].svgMarkup,
         };
       });
     const retainedNative = new Map();
@@ -1271,25 +1325,23 @@ function replaceProjectArea(project, edited, box, preparedOld = null) {
     const importedReferences = project.references,
       tempToCanonical = new Map(),
       restored = new Map(),
-      localToCanonical = new Map();
+      localToCanonical = new Map(),
+      overlays = new Map();
     project.references = [];
     for (let i = 0; i < importedReferences.length; i++) {
       const reference = importedReferences[i],
         plan = plans[i],
-        id = plan.partial ? reference.id : plan.canonicalId || reference.id;
+        id = plan.overlay ? reference.id : plan.canonicalId || reference.id;
       tempToCanonical.set(reference.id, id);
       localToCanonical.set(plan.local.id, id);
       if (plan.unchanged) {
         restored.set(id, plan.unchanged);
         continue;
       }
-      if (plan.partial) {
-        const original = originalReferences[plan.canonicalId];
-        restored.set(plan.canonicalId, {
-          ...original,
-          geographicCutouts: [...(original.geographicCutouts || []), cut],
-        });
-        reference.sourceReferenceId = original.sourceReferenceId || original.id;
+      if (plan.overlay) {
+        restored.set(plan.canonicalId, originalReferences[plan.canonicalId]);
+        overlays.set(id, plan.canonicalId);
+        reference.sourceReferenceId = id;
       }
       reference.id = id;
       project.references.push(reference);
@@ -1313,20 +1365,18 @@ function replaceProjectArea(project, edited, box, preparedOld = null) {
         atlas.references[id] = record;
         addIndex(atlas, "ref:" + id, record.geoBounds);
       }
-    atlas.referenceOrder = originalOrder.filter((id) => atlas.references[id]);
-    for (const id of Object.keys(atlas.references))
-      if (!atlas.referenceOrder.includes(id)) {
-        const source = atlas.references[id].sourceReferenceId || id,
-          at = atlas.referenceOrder.findIndex(
-            (key) =>
-              (atlas.references[key].sourceReferenceId || key) === source,
-          );
-        atlas.referenceOrder.splice(
-          at < 0 ? atlas.referenceOrder.length : at,
-          0,
-          id,
-        );
-      }
+    writeReferenceOrder(atlas, originalOrder,
+      [...edited.references].reverse().map(reference => localToCanonical.get(reference.id)), overlays);
+    const renamed = new Map();
+    for (const { local, canonicalId, overlay } of plans) {
+      const original = originalReferences[canonicalId];
+      if (!overlay && original && local.name && local.name !== original.name)
+        renamed.set(referenceFamilyId(original), local.name);
+    }
+    if (renamed.size) for (const reference of Object.values(atlas.references)) {
+      const name = renamed.get(referenceFamilyId(reference));
+      if (name && reference.name !== name) atlas.references[reference.id] = { ...reference, name };
+    }
     const layers = (project.extensions.layers ??= {}),
       localLayers = edited.extensions.layers || {},
       hidden = new Set(layers.hidden || []), locked = new Set(layers.locked || []),
@@ -1352,13 +1402,9 @@ function replaceProjectArea(project, edited, box, preparedOld = null) {
     return { replaced: affected.length, inserted: edited.features.length };
   }
   const world = planetExtent(body);
-  const priorOrder = [...atlas.referenceOrder],
-    sourceRanks = new Map(
-      priorOrder.map((id, i) => [
-        atlas.references[id]?.sourceReferenceId || id,
-        i,
-      ]),
-    );
+  const priorOrder = [...atlas.referenceOrder];
+  const oldFamilies = new Map(affectedRefs.filter(id => atlas.references[id])
+    .map(id => [id, referenceFamilyId(atlas.references[id])]));
   const sourceFeatures = old.features.filter((f) => f.extensions?.svgSource),
     sourceIds = new Set(sourceFeatures.map((f) => f.id));
   const geometryOld = {
@@ -1473,13 +1519,16 @@ function replaceProjectArea(project, edited, box, preparedOld = null) {
     });
     importMap(project, map, { ...strip, scale: 1 }, false, { adopt: false, scatter: false });
   }
-  importMap(project, edited, { ...box, scale: 1 }, false, { adopt: false, scatter: false });
+  const { refIds } = importMap(project, edited, { ...box, scale: 1 }, false, { adopt: false, scatter: false });
+  const localByImported = new Map(edited.references.map(reference => [refIds.get(reference.id), reference]));
+  for (const reference of project.references) {
+    const local = localByImported.get(reference.id);
+    if (local && oldFamilies.has(local.id))
+      reference.sourceReferenceId = oldFamilies.get(local.id);
+  }
   writeScatterCoverage(project, edited, body, box, 1);
   archivePlanetEdits(project, { projection: body });
-  atlas.referenceOrder.sort(
-    (a, b) =>
-      (sourceRanks.get(atlas.references[a]?.sourceReferenceId || a) ?? 1e9) -
-      (sourceRanks.get(atlas.references[b]?.sourceReferenceId || b) ?? 1e9),
-  );
+  writeReferenceOrder(atlas, priorOrder,
+    [...edited.references].reverse().map(reference => refIds.get(reference.id)));
   return { replaced: affected.length, inserted: edited.features.length };
 }

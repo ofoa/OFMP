@@ -40,6 +40,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.window.OnBackInvokedDispatcher;
 import java.io.File;
+import java.io.ByteArrayInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -54,6 +55,7 @@ public final class EditorActivity extends Activity {
     private static final int STARTUP_BACKGROUND = 0xff101e24;
     private static final int DOCUMENT = 1, IMPORT = 2, GALLERY_PERMISSION = 3;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private RasterImages rasterImages;
     private FrameLayout root;
     private FrameLayout startup;
     private LinearLayout startupStatus;
@@ -78,6 +80,7 @@ public final class EditorActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        rasterImages = new RasterImages(getCacheDir());
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0);
         if (android.os.Build.VERSION.SDK_INT >= 28) {
             WindowManager.LayoutParams attributes = getWindow().getAttributes();
@@ -122,6 +125,12 @@ public final class EditorActivity extends Activity {
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (!trusted(uri)) return denied();
+                if ("GET".equals(request.getMethod()) && uri.getPath().startsWith("/reference-raster/")) {
+                    try {
+                        byte[] png = rasterImages.read(uri.getLastPathSegment(), uri);
+                        return new WebResourceResponse("image/png", null, new ByteArrayInputStream(png));
+                    } catch (Exception ignored) { return denied(); }
+                }
                 String draftToken = recoveryToken;
                 if (draftToken != null && "GET".equals(request.getMethod()) &&
                     ("/project-recovery/" + draftToken).equals(uri.getPath())) {
@@ -204,6 +213,7 @@ public final class EditorActivity extends Activity {
         proposedDocument = null;
         recoveryToken = null;
         io.execute(this::abortRecoveryUpload);
+        io.execute(rasterImages::clear);
         if (channel != null) channel.close();
         channel = null;
         if (web != null) {
@@ -385,6 +395,16 @@ public final class EditorActivity extends Activity {
                 recoveryToken = null;
                 abortRecoveryUpload();
                 recovery().delete();
+                return true;
+            }); break;
+            case "beginRaster": submit(request, () -> rasterImages.begin()); break;
+            case "appendRaster": submit(request, () -> {
+                rasterImages.append(request.args.getString("token"), request.args.getString("chunk"));
+                return true;
+            }); break;
+            case "finishRaster": submit(request, () -> rasterImages.finish(request.args.getString("token"), request.args.optBoolean("jpeg"))); break;
+            case "closeRaster": submit(request, () -> {
+                rasterImages.close(request.args.getString("token"));
                 return true;
             }); break;
             case "clipboardWrite":
