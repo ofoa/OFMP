@@ -609,13 +609,16 @@ app.on("browser-window-created", (_, win) =>
         },
       );
       await check(
-        "deleting a basemap removes its local patch family",
+        "Delete on a selected basemap removes its local patch family",
         async () => {
           await load(
             colorFixture +
               `p.references.push({id:'red-patch',sourceReferenceId:'red',kind:'image',name:'red patch',data:p.extensions.planetAtlas.references.red.data,x:0,y:0,width:1000,height:1000});archivePlanetEdits(p);`,
           );
-          await click('[data-planet-reference="red"] [data-action="remove"]');
+          await click('[data-planet-reference="red"] .layer-name');
+          await until('__ofmpSelectionSummary().referenceSelection === "red"');
+          await input.key('Delete');
+          await until('!window.auditProject.extensions.planetAtlas.references.red');
           const refs = await run(
             "Object.values(window.auditProject.extensions.planetAtlas.references).map(r=>({id:r.id,source:r.sourceReferenceId}))",
           );

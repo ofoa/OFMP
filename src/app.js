@@ -6890,6 +6890,13 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (input) return;
+  if (key('delete') && isPlanet(project) && !planetUI?.isEditing()) {
+    if (referenceSelection && !e.target.closest('[contenteditable="true"]')) {
+      e.preventDefault();
+      if (!e.repeat) runCommand('deleteFeature');
+    }
+    return;
+  }
   if (orthogonalDrawing && ['line', 'polygon'].includes(tool) &&
       matchesKey(e, config.directionModifier) && !e.repeat) {
     e.preventDefault();
