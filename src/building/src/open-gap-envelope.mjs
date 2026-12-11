@@ -3,7 +3,7 @@ import { polygonArea, selfIntersects } from './geometry.mjs';
 
 // An open mouth does not make an otherwise narrow, road-bounded room an
 // unbounded field. This envelope is a source-search aid, never an output shape.
-export function openGapEnvelope(environment, point, { maxArea = 2200, maxSpan = 110 } = {}) {
+export function openGapEnvelope(environment, point, searchReach) {
   const component = points(environment.soft).find((p) => contains(p, point));
   if (!component) return null;
   const edges = component.flatMap((r) => r.slice(1).map((b, i) => ({ a: r[i], b }))),
@@ -67,7 +67,7 @@ export function openGapEnvelope(environment, point, { maxArea = 2200, maxSpan = 
       (!front.real && !back.real)
     )
       continue;
-    const reach = Math.min(maxSpan / 2, width * 1.65, Math.sqrt(maxArea) * 1.2),
+    const reach = Math.min(searchReach, width * 1.65),
       forward = Math.min(front.distance, reach),
       backward = Math.min(back.distance, reach);
     if (forward + backward < width * 0.8) continue;
@@ -87,7 +87,7 @@ export function openGapEnvelope(environment, point, { maxArea = 2200, maxSpan = 
     for (const tolerance of [0.65, 0.25, 0.08]) {
       const outline = simplifyRing(cut[0], tolerance),
         size = polygonArea(outline);
-      if (outline.length > 20 || size < 80 || size > maxArea || selfIntersects(outline) || !contains([outline], point))
+      if (outline.length > 20 || size < 80 || selfIntersects(outline) || !contains([outline], point))
         continue;
       if (area(clip.difference([polygon([outline])], environment.soft)) < 0.003 && environment.fits(outline, true))
         return outline;
@@ -135,15 +135,25 @@ export function localGapEnvelope(geometry, point, { windowBounds, maxShift, typi
       if (aligned) aligned.weight += weight;
       else headings.push({ angle, weight });
     }
-  const axis = headings.sort((a, b) => b.weight - a.weight)[0]?.angle ?? 0;
-  const budget = targetArea ? Math.max(40, targetArea * 1.6) : headings.length
-    ? Math.min(2200, Math.max(240, typicalArea * 4))
-    : Math.min(195, Math.max(80, typicalArea * 1.8));
+  if (!headings.length) return null;
+  const axis = headings.sort((a, b) => b.weight - a.weight)[0].angle;
+  const budget = targetArea ? Math.max(40, targetArea * 1.6) : Math.max(240, typicalArea * 4);
   const half = Math.sqrt(budget) / 2, c = Math.cos(axis), s = Math.sin(axis);
   const window = close([[-half, -half], [half, -half], [half, half], [-half, half]]
     .map(([x, y]) => ({ x: anchor.x + x * c - y * s, y: anchor.y + x * s + y * c })));
   const room = points(clip.intersection([polygon(component)], [polygon([window])]))
     .find((rings) => contains(rings, anchor));
   if (!room) return null;
-  return { rings: room, anchor, axis: headings.length ? axis : null };
+  // The probe window limits the search. Only use it if a real boundary
+  // cuts the candidate room, including a single road or building edge.
+  const windowEnds = window.slice(1);
+  for (const boundary of room)
+    for (let i = 1; i < boundary.length; i++) {
+      const a = boundary[i - 1], b = boundary[i];
+      if (cropEdge(a, b) || Math.hypot(b.x - a.x, b.y - a.y) < 1) continue;
+      if (windowEnds.some((end, j) =>
+        pointDistance(a, window[j], end) < 0.01 && pointDistance(b, window[j], end) < 0.01)) continue;
+      return { rings: room, anchor, axis };
+    }
+  return null;
 }

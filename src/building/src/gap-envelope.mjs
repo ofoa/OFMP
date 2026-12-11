@@ -43,7 +43,7 @@ function visibleOutline(rings, point) {
       .filter(Boolean),
   );
 }
-export function gapEnvelope(environment, point, { maxArea = 2200, maxSpan = 110 } = {}) {
+export function gapEnvelope(environment, point, searchReach) {
   const component = points(environment.soft).find((p) => contains(p, point));
   if (!component) return null;
   // A narrow leftover passage is not part of the building envelope. Use the
@@ -77,11 +77,9 @@ export function gapEnvelope(environment, point, { maxArea = 2200, maxSpan = 110 
     : null;
   const plot = opened || component;
   let outline = plot.length === 1 ? plot[0] : visibleOutline(plot, point);
-  const size = polygonArea(outline),
-    xs = outline.map((p) => p.x),
-    ys = outline.map((p) => p.y),
-    span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-  if (size < 30 || size > maxArea || span > maxSpan) return openGapEnvelope(environment, point, { maxArea, maxSpan });
+  const size = polygonArea(outline);
+  if (outline.some((p) => Math.hypot(p.x - point.x, p.y - point.y) > searchReach))
+    return openGapEnvelope(environment, point, searchReach);
   // Do not grow a building to the edge of the context's artificial crop.
   if (
     environment.windowBounds &&
@@ -95,7 +93,7 @@ export function gapEnvelope(environment, point, { maxArea = 2200, maxSpan = 110 
         ) < 0.05,
     )
   )
-    return openGapEnvelope(environment, point, { maxArea, maxSpan });
+    return openGapEnvelope(environment, point, searchReach);
   let shape = offset([polygon([outline])], -0.65);
   let selected = points(shape)
     .filter((p) => p.length === 1 && contains(p, point))

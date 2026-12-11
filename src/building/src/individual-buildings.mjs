@@ -14,6 +14,22 @@ const boxOf = (ring) => ({
 });
 const intersects = (a, b) => a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
 const unit = (random) => Math.max(0, Math.min(0.999999999, Number(random()) || 0));
+function nearbyRoadAxis(point, roads) {
+  let nearest = Infinity, axis = 0;
+  for (const road of roads) {
+    if (road.role && !['road', 'path'].includes(road.role)) continue;
+    const radius = Math.max(0, Number(road.widthM) || 0) / 2;
+    for (let i = 1; i < road.points.length; i++) {
+      const a = road.points[i - 1], b = road.points[i];
+      if (a.x === b.x && a.y === b.y) continue;
+      const distance = Math.max(0, pointDistance(point, a, b) - radius);
+      if (distance >= nearest) continue;
+      nearest = distance;
+      axis = (Math.atan2(b.y - a.y, b.x - a.x) + Math.PI) % Math.PI;
+    }
+  }
+  return axis;
+}
 const withoutUsedSources = (pool, indexes = []) => {
   if (!indexes.length) return pool;
   const excluded = new Set(indexes);
@@ -151,10 +167,11 @@ export function generateSingleBuilding(
       maxShift,
       strict,
     };
-    return matchGapBuilding(pools, env, point, random, matchOptions);
+    const matched = matchGapBuilding(pools, env, point, random, matchOptions);
+    if (matched) return matched;
   }
 
-  const heading = facingAngle === null ? unit(random) * Math.PI * 2 : null;
+  const heading = facingAngle === null ? nearbyRoadAxis(point, env.roads || roads) : null;
   const desired = Math.max(12, (averageArea || typical) * Math.exp((unit(random) - 0.5) * sizeRandomness * 2));
   const anchors = [point];
   if (maxShift > 0) {

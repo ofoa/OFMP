@@ -66,6 +66,7 @@ test('single building follows and substantially occupies a bounded tapered gap',
     fitGap: true,
   });
   assert.ok(result);
+  assert.equal(result.matchedToGap, true);
   const occupied = area([polygon([result.ring])]);
   assert.ok(
     occupied / area([polygon([tapered])]) > 0.65,
@@ -141,8 +142,56 @@ test('open countryside does not turn the arbitrary context window into one enorm
     random: createSeededRandom('open'),
   });
   assert.ok(r);
-  assert.equal(r.matchedToGap, true);
+  assert.equal(r.matchedToGap, undefined, 'an artificial search window is not a real plot');
   assert.ok(area([polygon([r.ring])]) < 400);
+});
+test('large constrained plots are still matched when the catalogue contains buildings of that scale', () => {
+  const dm = (shape) => shape.map(({ x, y }) => [x * 10, y * 10]);
+  const catalogue = { templates: [{
+    ring_dm: dm(box(-10, -10, 60, 60)),
+    buildings: [{ tags: { building: 'commercial' }, ring_dm: dm(box(0, 0, 40, 38)) }],
+  }] };
+  const result = generateSingleBuilding(catalogue, {
+    point: { x: 34, y: 32 }, available: [polygon([box(0, 0, 68, 64)])],
+    fitGap: true, random: createSeededRandom('large-constrained-gap'),
+  });
+  assert.equal(result?.matchedToGap, true);
+  assert.ok(polygonArea(result.ring) > 3000);
+});
+test('a large field beside a curved road uses ordinary templates aligned to the nearby segment', async () => {
+  const axis = Math.atan2(3, 4), point = { x: 200, y: 200 };
+  const settings = {
+    point,
+    available: [polygon([box(120, 120, 160, 160)])],
+    windowBounds: { minX: 120, minY: 120, maxX: 280, maxY: 280 },
+    roads: [{ role: 'road', widthM: 8, points: [
+      { x: 0, y: 6 }, { x: 174, y: 148 }, { x: 254, y: 208 }, { x: 340, y: 208 },
+    ] }],
+  };
+  for (const seed of ['road-a', 'road-b', 'road-c']) {
+    const ordinary = generateSingleBuilding(pack, { ...settings, fitGap: false, random: createSeededRandom(seed) });
+    const withMatch = generateSingleBuilding(pack, { ...settings, fitGap: true, random: createSeededRandom(seed) });
+    assert.ok(ordinary);
+    assert.ok(Math.abs(Math.sin(ordinary.angle + ordinary.shape.axis - axis)) < 1e-8);
+    assert.deepEqual(withMatch, ordinary);
+  }
+  const { executeFill } = await import('../../src/editor/fill/worker.js');
+  const snapshot = {
+    extent: { width: 500, height: 500 },
+    features: [{ id: 'frontage', role: 'road', geometry: 'line', category: 'street', widthM: 8,
+      rings: [settings.roads[0].points] }],
+  };
+  const run = (fitGap) => executeFill({
+    snapshot, revision: 'large-open-field-orientation', mode: 'building', point, seed: 'road-a',
+    options: { buildingMode: 'single', fitGap },
+  }, { loadPack: async () => pack });
+  const withMatch = await run(true), ordinary = await run(false);
+  assert.deepEqual(withMatch.buildings, ordinary.buildings);
+  assert.equal(ordinary.buildings.length, 1);
+  const border = ordinary.buildings[0];
+  // Rectangular catalogue footprints keep a street-parallel or perpendicular edge.
+  const edge = Math.atan2(border[1].y - border[0].y, border[1].x - border[0].x);
+  assert.ok(Math.abs(Math.sin(2 * (edge - axis))) < 1e-6);
 });
 test('a sub-two-metre crack never becomes a gap-shaped building', () => {
   assert.equal(

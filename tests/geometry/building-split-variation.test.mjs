@@ -98,7 +98,7 @@ test('open infill chooses a substantial source building and avoids the old deter
   assert.ok(sources.size >= 5, 'the larger open infill only enlarged a single repeated source');
 });
 
-test('unconstrained gap fitting uses a local style-sized room and a stable neutral axis', async () => {
+test('open ground uses the same source placement with gap matching enabled or disabled', async () => {
   const p = await pack('japan'),
     point = { x: 500, y: 500 },
     ring = [
@@ -108,21 +108,20 @@ test('unconstrained gap fitting uses a local style-sized room and a stable neutr
       { x: 0, y: 1000 },
       { x: 0, y: 0 },
     ],
-    sizes = [],
-    axes = new Set();
+    available = [polygon([ring])];
   for (let seed = 0; seed < 8; seed++) {
-    const made = generateSingleBuilding(p, {
+    const settings = {
       point,
-      available: [polygon([ring])],
+      available,
       windowBounds: { minX: 0, maxX: 1000, minY: 0, maxY: 1000 },
-      random: createSeededRandom('empty-field-' + seed),
-    });
-    assert.ok(made?.matchedToGap);
-    sizes.push(polygonArea(made.ring));
-    axes.add(Math.round(Math.abs(Math.sin(2 * (made.angle + made.shape.axis))) * 10));
+    };
+    const random = () => createSeededRandom('empty-field-' + seed);
+    const matched = generateSingleBuilding(p, { ...settings, fitGap: true, random: random() });
+    const ordinary = generateSingleBuilding(p, { ...settings, fitGap: false, random: random() });
+    assert.ok(ordinary);
+    assert.deepEqual(matched, ordinary);
+    assert.ok(Math.abs(Math.sin(ordinary.angle + ordinary.shape.axis)) < 1e-8);
   }
-  assert.ok(Math.max(...sizes) < 200);
-  assert.deepEqual([...axes], [0]);
 });
 
 test('actual fill rerolls change subdivision geometry on the same unchanged project', async () => {

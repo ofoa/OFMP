@@ -173,11 +173,12 @@ function fitRoom(pool, environment, room, random, { targetArea, minimumArea, max
 }
 
 export function matchGapBuilding(pools, environment, point, random, options) {
+  const searchReach = options.maxShift + 3 * Math.sqrt(Math.max(options.typicalArea, options.targetArea || 0));
   for (const strict of options.strict ? [true] : [true, false]) {
     const geometry = strict ? environment.soft : environment.hard;
     const outline = gapEnvelope(strict ? environment : {
       ...environment, soft: geometry, fits: (ring) => environment.fits(ring, false),
-    }, point);
+    }, point, searchReach);
     let local;
     for (const pool of pools) {
       if (outline) {

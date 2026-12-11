@@ -73,21 +73,18 @@ test('single building matches a narrow rotated gap before the direction of a nea
   assert.equal(selfIntersects(result.ring), false);
 });
 
-test('single building without gap fitting has a free orientation even beside the same road', () => {
-  const headings = new Set();
+test('single building without gap fitting follows the same road for every seed', () => {
   for (let i = 0; i < 8; i++) {
     const result = generateSingleBuilding({templates: [pack.templates[1]]}, {
       point: { x: 100, y: 100 },
       available: [polygon([box(0, 0, 200, 200)])],
       roads: [{ points: [{ x: 0, y: 90 }, { x: 200, y: 90 }], widthM: 4, role: 'road' }],
-      random: createSeededRandom('free-heading-' + i),
+      random: createSeededRandom('road-heading-' + i),
       fitGap: false,
     });
     assert.ok(result);
-    const heading = (result.angle + result.shape.axis + 4 * Math.PI) % Math.PI;
-    headings.add(Math.round(heading * 100));
+    assert.ok(Math.abs(Math.sin(result.angle + result.shape.axis)) < 1e-8);
   }
-  assert.ok(headings.size >= 5);
 });
 test('single buildings clear roads, railways, water and existing buildings', () => {
   const obstacles = [polygon([box(112, 90, 30, 30)]), polygon([box(60, 55, 30, 30)])],
