@@ -13,6 +13,11 @@ const icons = {
   snapOff: '<path d="M5 4v10a7 7 0 0 0 14 0V4h-5v10a2 2 0 0 1-4 0V4Z M5 9h5 M14 9h5M3 3l18 18"/>',
   select: '<path d="m5 3 14 10-7 1-3 7Z"/>',
   draw: '<path d="m4 20 4-1 12-12-3-3L5 16Z M14 7l3 3 M5 16l3 3"/>',
+  erase: '<path d="m3 15 10-11 7 7-8 9H8Z M7 11l8 8m-3 1h9"/>',
+  sketchEraseStroke: '<path d="m5 13 8-9 6 5-7 8H9Z M8 10l7 6 M3 20h4m3 0h3m3 0h5"/>',
+  sketchEraseRegion: '<path d="M20 11c1 2 1 6-1 8-2 2-5 2-7 1-3 1-6 0-8-2-2-2-2-6 0-8m0-3c1-2 4-4 7-3"/><path d="m7 12 7-8 6 5-6 7h-4Z M10 9l6 5"/>',
+  sketchGenerateArea: '<path d="M3 5v2m0 3v2m0 3v2h2M5 3h2m3 0h2m3 0h2v2"/><path d="m7 11 6-4 7 3 1 7-6 4-7-3Z" fill="currentColor" fill-opacity=".2"/><path d="M19 3v4m-2-2h4"/>',
+  bucket: '<path d="m4 12 7-7 8 8-7 7Z M8 3l7 7m-8 5h10m4 1s-2 2-2 3a2 2 0 0 0 4 0c0-1-2-3-2-3Z"/>',
   transform: '<path d="m5 8 12-4 3 13-13 3Z M4 5a8 8 0 0 1 9-3m-2-2 2 2-2 2"/><path d="M3 7h4v4H3Z M15 2h4v4h-4Z M18 15h4v4h-4Z M5 18h4v4H5Z" fill="var(--toolbar-icon-surface)"/>',
   simplify:
     '<path d="M3 18 8 5l6 12 7-13" opacity=".4"/><path d="M3 18 21 4"/><circle cx="3" cy="18" r="2"/><circle cx="21" cy="4" r="2"/>',
@@ -63,6 +68,7 @@ const icons = {
     '<circle cx="12" cy="12" r="5"/><path d="M12 2v5 M17 12h5 M12 17v5 M2 12h5 M11 6l3 1-1 3 M18 12l-1 3-3-1"/>',
   engineering:
     '<path d="M4 21V4 M4 16 21 4" stroke-dasharray="2 3" opacity=".6"/><path d="M4 21C4 11 10 10 21 4"/><circle cx="13" cy="15" r="4"/><path d="m13 15 3-2"/>',
+  sketch: '<path d="M4 20V8l5-4 5 2 5-3 2 15-8 3Z"/><path d="M7 16h3v-3h3v-3h4" stroke-width="2"/>',
   parallelRailway:'<path d="M4 21V10q0-6 6-6h11 M9 21V11q0-2 2-2h10 M2 16h9m1-14v9 M15 15h7m-3-3 3 3-3 3"/>',
   turnoutRailway:'<path d="M5 2v20 M19 2v20 M5 20C5 12 19 12 19 4 M2 5h6m-6 5h6m8 4h6m-6 5h6"/>',
   platformRailway:'<path d="M3 2v20M21 2v20M1 6h4M1 18h4M19 6h4M19 18h4"/><path d="M9 4h6v16H9Z" fill="currentColor" fill-opacity=".25"/>',
@@ -101,6 +107,7 @@ const tools = [
   ['[data-road-tool="road-connector"]', 'channel', '生成渠化道'],
   ['[data-road-tool="road-roundabout"]', 'roundabout', '生成环岛'],
   ['#engineeringTool', 'engineering', '工程绘制'],
+  ['#sketchTool', 'sketch', '手绘草图转面'],
   ['#parallelRailwayTool', 'parallelRailway', '生成复线'],
   ['#turnoutRailwayTool', 'turnoutRailway', '生成道岔'],
   ['#platformRailwayTool', 'platformRailway', '绘制站台'],

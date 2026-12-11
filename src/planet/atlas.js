@@ -20,6 +20,7 @@ import { withStyleResolutionCache } from '../editor/model/style-resolver.js';
 import { osmZoom } from '../editor/state/settings.js';
 import { smartMemberParts } from '../smart-roads/model/smart-member.js';
 import { windowScatterCoverage, writeScatterCoverage } from './scatter-coverage.js';
+import { planetSketchWindow, writePlanetSketchWindow } from '../editor/sketch/storage.js';
 import { referenceFamilyId } from '../editor/model/reference-layer.js';
 
 // Planet data is geographic and independent of the SVG editor's metre-sized
@@ -680,6 +681,7 @@ export function planetWindow(
     Object.assign(window.extensions, structuredClone(placement.workspaceState || {}));
   }
   if (workspaceFrame) window.extensions.planetWorkspaceScale = workspaceScale;
+  if (editing) window.extensions.sketchBitmaps = planetSketchWindow(project, planet, box, workspaceScale) || {};
   if (scale !== 1) for (const [id, style] of Object.entries(window.styles))
     transformFeatureFrame({ style, styleRanges: window.extensions.display?.styleRanges?.[id] }, scale);
   if (includeScatter) {
@@ -1300,6 +1302,7 @@ function replaceProjectArea(project, edited, box, preparedOld = null) {
     const imported=importMap(project, edited, { ...box, scale: workspaceScale }, false,
       { preserveIds: true, retainedNative, roadScales });
     writeScatterCoverage(project, edited, body, box, workspaceScale);
+    writePlanetSketchWindow(project, edited, body, box, workspaceScale, categoryMapping);
     if (edited.extensions.terrainSources?.length) {
       const terrain = new Map((project.extensions.terrainSources || []).map(tile => [tile.id, tile]));
       for (const tile of edited.extensions.terrainSources) terrain.set(tile.id, tile);
@@ -1527,6 +1530,7 @@ function replaceProjectArea(project, edited, box, preparedOld = null) {
       reference.sourceReferenceId = oldFamilies.get(local.id);
   }
   writeScatterCoverage(project, edited, body, box, 1);
+  writePlanetSketchWindow(project, edited, body, box, 1, categoryMapping);
   archivePlanetEdits(project, { projection: body });
   writeReferenceOrder(atlas, priorOrder,
     [...edited.references].reverse().map(reference => refIds.get(reference.id)));

@@ -1,5 +1,11 @@
 /* Editor interactions share the same restrained visual language. */
 .engineering-options {
+  --subtoolbar-surface: #f2f7fc;
+  --subtoolbar-border: #cfdeeb;
+  --subtoolbar-active-surface: #dceafb;
+  --subtoolbar-active-text: #205b91;
+  --subtoolbar-active-border: #82afd9;
+  --subtoolbar-primary: #2b679b;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -7,14 +13,18 @@
   gap: 6px;
   min-height: 43px;
   padding: 5px 13px;
-  border-bottom: 1px solid #cfdeeb;
-  background: #f2f7fc;
+  border-bottom: 1px solid var(--subtoolbar-border);
+  background: var(--subtoolbar-surface);
 }
 .engineering-options[hidden] { display: none; }
 .engineering-options span { margin-right: 8px; color: #315b80; font-size: 12px; }
 .engineering-options button { padding: 5px 10px; }
-.engineering-options button.active { background: #dceafb; color: #205b91; border-color: #82afd9; }
-.engineering-options button.primary { background: #2b679b; border-color: #2b679b; color: #fff; }
+.engineering-options button.active {
+  background: var(--subtoolbar-active-surface);
+  color: var(--subtoolbar-active-text);
+  border-color: var(--subtoolbar-active-border);
+}
+.engineering-options button.primary { background: var(--subtoolbar-primary); border-color: var(--subtoolbar-primary); color: #fff; }
 .engineering-options button:is([data-engineering-guide="quick"], [data-engineering-guide="spiral"]) { background: #2873ab; border-color: #1d608f; color: #fff; }
 .engineering-options button:is([data-engineering-guide="quick"], [data-engineering-guide="spiral"]).active { background: #185a91; border-color: #104877; color: #fff; }
 .engineering-options > :not(.engineering-status) { flex-shrink: 0; }

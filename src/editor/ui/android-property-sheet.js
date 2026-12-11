@@ -18,6 +18,8 @@ export function mobileSheet(name, label) {
 }
 
 export function mobilePropertyGroups(container) {
+  const sketch = container.querySelector('.property-tab-pane[data-tab="sketch"] .sketch-editor');
+  if (sketch) return [[...sketch.children]];
   const object = container.querySelector('.property-tab-pane[data-tab="properties"]');
   const road = container.querySelector('.property-tab-pane[data-tab="road"]');
   const fields = (node, exclude) => [...(node?.children || [])].flatMap(child => {

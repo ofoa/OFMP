@@ -4,7 +4,7 @@ import { locale } from './i18n.js';
 const sharedIcons = {
   add: 'touchAddSelection', draw: 'draw', engineering: 'engineering', box: 'box',
   more: 'more', undo: 'undo', redo: 'redo', finish: 'finish', close: 'cancel',
-  copy: 'copy', cut: 'cut', trash: 'deleteFeature', layers: 'changeLayer',
+  copy: 'copy', cut: 'cut', paste: 'paste', trash: 'deleteFeature', layers: 'changeLayer',
   up: 'raiseLevel', down: 'lowerLevel', measure: 'measure',
   lockDirection: 'lockDirection', snapOff: 'snapOff', insert: 'insert',
   reverse: 'reverse', connect: 'connect', disconnect: 'disconnect', deleteNodeTool: 'deleteNodeTool',
@@ -150,11 +150,7 @@ function configureCompactTool(panel) {
     }
 }
 
-export function installAndroidToolOptions(viewport, engineeringBar, closeTool, runEngineeringAction) {
-  const dock = document.createElement('section');
-  dock.className = 'android-tool-options android-floating-tools';
-  dock.setAttribute('role', 'toolbar');
-  dock.hidden = true;
+export function androidToolSettingsDialog() {
   const dialog = document.createElement('dialog');
   dialog.className = 'android-tool-settings';
   dialog.setAttribute('aria-label', '高级设置');
@@ -171,6 +167,15 @@ export function installAndroidToolOptions(viewport, engineeringBar, closeTool, r
     if (!backdropPress || !outside(event)) return;
     dialog.close();
   });
+  return { dialog, content };
+}
+
+export function installAndroidToolOptions(viewport, engineeringBar, closeTool, runEngineeringAction) {
+  const dock = document.createElement('section');
+  dock.className = 'android-tool-options android-floating-tools';
+  dock.setAttribute('role', 'toolbar');
+  dock.hidden = true;
+  const { dialog, content } = androidToolSettingsDialog();
   const settings = androidButton('androidToolSettings', '高级设置', 'settings', () => {
     if (!panel) return;
     content.replaceChildren(panel);
@@ -377,7 +382,7 @@ export function installAndroidToolbar(bar, { run, closeDrawers, closeActiveTool,
     primary.append(trigger);
     viewport.append(panel);
   }
-  for (const selector of ['#engineeringTool', '#fillTool']) {
+  for (const selector of ['#engineeringTool', '#sketchTool', '#fillTool']) {
     const control = get(selector);
     primary.append(control);
     control.addEventListener('click', closeDrawers);

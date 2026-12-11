@@ -51,10 +51,10 @@ app.whenReady().then(async () => {
   assert.equal(await js("document.querySelector('.android-platform-lock-dock').hidden"), false);
   await click(await point(100, 150));
   assert.equal(await js("document.querySelector('#platformRailwayTool').getAttribute('aria-pressed')"), 'true');
-  assert.equal(await js("document.querySelector('.android-tool-options').hidden"), false);
+  assert.equal(await js("document.querySelector('.android-tool-options[data-tool-options=railway]').hidden"), false);
   assert.equal(await js("document.querySelector('.android-platform-lock-dock').hidden"), true);
   await js("document.querySelector('#androidGroup-rail').click()");
-  assert.equal(await js("document.querySelector('.android-tool-options').hidden"), true);
+  assert.equal(await js("document.querySelector('.android-tool-options[data-tool-options=railway]').hidden"), true);
   assert.equal(await js("document.querySelector('.android-platform-lock-dock').hidden"), true);
   console.log('Parallel selection and blank exit; turnout and normal long press passed.');
   win.destroy();

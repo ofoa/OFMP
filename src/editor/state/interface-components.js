@@ -14,6 +14,8 @@ export const INTERFACE_COMPONENTS = [
         options: [['smooth', '更平滑'], ['balanced', '均衡'], ['detail', '保留细节']] },
       { id: 'showDrawingDistance', label: '绘制时显示距离', type: 'checkbox', default: false },
       { id: 'showDrawingBearing', label: '绘制时显示方向角', type: 'checkbox', default: false },
+      { id: 'sketchPixelSize', label: '草图像素大小 / m', min: 0.01, max: 1000, step: 'any', default: 1 },
+      { id: 'sketchOpacity', label: '手绘不透明度 / %', min: 0, max: 100, step: 1, default: 70 },
     ],
   },
   {

@@ -24,6 +24,7 @@ const files = [
   "tests/geometry/object-transform.test.mjs",
   "tests/geometry/object-measurements.test.mjs",
   "tests/geometry/freehand.test.mjs",
+  "tests/geometry/sketch-bitmap.test.mjs",
   "tests/ui/editor-refinement.test.mjs",
   "tests/geometry/smooth-line.test.mjs",
   "tests/geometry/surface-pick.test.mjs",

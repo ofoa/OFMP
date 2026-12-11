@@ -1,0 +1,139 @@
+:root:not(.android-editor) .engineering-options.sketch-toolbar {
+  --subtoolbar-surface: #eeeeee;
+  --subtoolbar-border: #cccccc;
+  --subtoolbar-active-surface: #d8d8d8;
+  --subtoolbar-active-text: #303030;
+  --subtoolbar-active-border: #777777;
+  --subtoolbar-primary: #383838;
+}
+:root:not(.android-editor) body .canvas-bar #sketchTool.active {
+  --toolbar-icon-surface: #414141;
+  background: #414141;
+  border-color: #777777;
+  color: #f0f0f0;
+}
+#sketchCanvas[hidden] { display: none; }
+#map.sketch-background { opacity: .5; cursor: crosshair; }
+#map.sketch-move { cursor: move !important; }
+#map.sketch-layer-disabled { cursor: not-allowed !important; }
+#sketchCanvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+}
+.sketch-editor .sketch-panel-hint {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  min-height: 76px;
+  text-align: center;
+}
+.workspace .inspector .property-tab-pane .sketch-editor > label.sketch-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 10px;
+}
+.sketch-slider > output { font-variant-numeric: tabular-nums; }
+.sketch-slider > input[type="range"] { grid-column: 1 / -1; grid-row: 2; }
+
+.sketch-editor > :is(.sketch-brush-size, .sketch-erase-scope) {
+  width: max-content;
+  justify-self: start;
+}
+.sketch-editor > .sketch-erase-scope svg { width: 20px; height: 20px; }
+.sketch-editor > .sketch-erase-scope[aria-pressed=true] {
+  border-color: #73998c;
+  background: #29453e;
+}
+.sketch-editor > .sketch-brush-size,
+.android-editor #viewport #androidSketchOptions .sketch-brush-size {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  min-width: 61px;
+  width: auto;
+  padding-inline: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.sketch-brush-size > .sketch-brush-sample {
+  flex: 0 0 21px;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: inherit;
+}
+.sketch-brush-sample::before {
+  content: '';
+  width: var(--sketch-brush-diameter);
+  height: var(--sketch-brush-diameter);
+  border-radius: 50%;
+  background: currentColor;
+}
+.sketch-brush-size output { min-width: 3ch; text-align: right; }
+.sketch-brush-popup {
+  position: fixed;
+  z-index: 10040;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 282px;
+  max-width: calc(100vw - 16px);
+  padding: 8px 10px;
+  border: 1px solid #58717b;
+  border-radius: 10px;
+  background: #203039;
+  box-shadow: 0 4px 16px #07131f55;
+}
+.android-editor .sketch-brush-popup {
+  background: var(--mobile-glass);
+  border-color: var(--mobile-glass-edge);
+  backdrop-filter: blur(14px) saturate(135%);
+}
+.sketch-brush-popup > input[type=range] {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  margin: 0;
+  touch-action: none;
+}
+.sketch-brush-popup > input[type=number] {
+  box-sizing: border-box;
+  width: 56px;
+  height: 34px;
+  padding: 3px 5px;
+  border: 1px solid #58717b88;
+  border-radius: 6px;
+  background: #17262d;
+  color: #d4e3e8;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+}
+.sketch-brush-popup > input[type=number]::-webkit-inner-spin-button { appearance: none; }
+.android-editor #sketchOptions > .android-selection-bar {
+  left: 50%;
+  bottom: calc(100% + 6px);
+  width: max-content;
+  max-width: calc(var(--android-control-space) - 12px);
+  touch-action: manipulation;
+}
+.android-editor #sketchOptions > .sketch-generate-confirm {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+}
+.android-editor #viewport .sketch-generate-confirm > button { width: 44px; }
+.android-editor #viewport #sketchAreaConfirm { background: var(--touch-accent); color: #17372f; }
+.android-editor #viewport #sketchAreaCancel { color: var(--touch-muted); }
+.android-editor #viewport.sketch-active > .scale { visibility: hidden; }

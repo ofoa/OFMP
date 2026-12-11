@@ -341,6 +341,8 @@ const nodeKeySettings = ['tapInsertNodeKey', 'tapMoveNodeKey'];
 const settingsError = (_, message) => { throw Error(message); };
 const record = (value) => value && typeof value === 'object' && !Array.isArray(value);
 const numericRanges = {
+  sketchPixelSize: [0.01, 1000],
+  sketchOpacity: [0, 100],
   arrowMinZoom: [0, 24],
   autosaveMinutes: [1, 120],
   smoothTolerance: [0.1, 1000000],

@@ -17,6 +17,7 @@
     <link rel="stylesheet" href="src/styles/reference-transform.css" />
     <link rel="stylesheet" href="src/styles/selection-tools.css" />
     <link rel="stylesheet" href="src/styles/tool-toolbar.css" />
+    <link rel="stylesheet" href="src/styles/sketch.css" />
     <link rel="stylesheet" href="src/styles/welcome.css" />
     <link rel="stylesheet" href="src/styles/android.css" />
     <script src="src/android-host.js"></script>
@@ -67,6 +68,7 @@
             ><button data-road-tool="road-connector" title="为所选单向路径生成渠化道">渠化</button
             ><button data-road-tool="road-roundabout" title="绘制环岛并连接周边道路">环岛</button
             ><button id="engineeringTool" title="使用参考线和缓和曲线构建道路或铁路">工程</button
+            ><button id="sketchTool" title="手绘位图并生成面或闭合线">手绘</button
             ><button id="parallelRailwayTool" data-railway-tool="double" title="为路径生成等距复线" aria-pressed="false">复线</button><button id="turnoutRailwayTool" data-railway-tool="turnout" title="在相邻股道之间生成道岔" aria-pressed="false">道岔</button
             ><button id="platformRailwayTool" data-railway-tool="platform" title="沿铁路绘制站台并调整站场线间距" aria-pressed="false">站台</button><button id="fillTool" title="填充街区用地或生成建筑" aria-pressed="false">填充</button
             ><button id="orthogonalTool" title="沿首段方向及其垂线正交绘制" aria-pressed="false">正交</button
@@ -101,6 +103,14 @@
             <button type="button" id="engineeringCancel" title="结束参考元素编辑，返回普通绘图">退出工程</button>
           </div>
         </div>
+        <div id="sketchOptions" class="engineering-options sketch-toolbar" role="toolbar" aria-label="手绘草图转面" hidden>
+          <button type="button" data-sketch="pencil">铅笔</button>
+          <button type="button" data-sketch="eraser">橡皮</button>
+          <button type="button" data-sketch="fill">填充</button>
+          <button type="button" data-sketch="selection">选区</button>
+          <div class="engineering-actions"><button type="button" data-sketch="generate" class="primary">生成面</button>
+            <button type="button" data-sketch="exit">退出手绘</button></div>
+        </div>
         <div id="viewport">
           <svg id="map" xmlns="http://www.w3.org/2000/svg" aria-label="地图编辑画布">
             <g id="mapCamera">
@@ -114,6 +124,7 @@
               <circle id="engineeringSnap" fill="none" stroke="#d88b28" visibility="hidden" pointer-events="none"/>
             </g>
           </svg>
+          <canvas id="sketchCanvas" aria-hidden="true" hidden></canvas>
           <div id="mapLabelEditorWrap" class="map-label-editor-wrap" hidden>
             <textarea id="mapLabelEditor" class="map-label-editor" hidden aria-label="地名文字" autocomplete="off" rows="1" wrap="off"></textarea>
             <button id="mapLabelGeneratorToggle" class="name-generator-toggle" type="button" data-name-generator-toggle data-name-generator-target="mapLabelEditor" aria-label="打开地名生成器" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.5 14.8 9.2 22.5 12 14.8 14.8 12 22.5 9.2 14.8 1.5 12 9.2 9.2Z"/></svg></button>

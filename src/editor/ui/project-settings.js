@@ -282,6 +282,7 @@ export function shortcutSettingFields(p) {
     { id: 'directionModifier', label: '按固定方向绘制', value: s.directionModifier, shortcut: true },
     ...section('道路与填充',['joinRoad','connector','roundabout','bridge','tunnel','raisePath','lowerPath','fill','measure','measureObjects']),
     ...section('工程绘制',['engineering','engineeringLine','engineeringCircle','engineeringArc','engineeringTrim','engineeringBox','engineeringQuick','engineeringSpiral','engineeringPath', ...Array.from({length:9},(_,i)=>`engineeringCandidate${i+1}`)]),
+    ...section('手绘草图转面',['sketch','sketchPencil','sketchEraser','sketchFill','sketchSelection','sketchGenerate','sketchExit']),
     ...section('轨道布置',['railwayDouble','railwayTurnout','railwayPlatform','railwayLock','railwayUnlock']),
     ...section('图层选择',['searchLayer','searchObject','chooseLayer','confirmLayer','previousChoice','nextChoice','restyle','marker','road','transport','water','construction','zoning','amenity','district','custom']),
     ...section('图层管理',['hideLayer','lockLayer','layerOpacity','viewOnly','resetLayers']),

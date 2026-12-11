@@ -91,6 +91,7 @@ import { prepareNodeDrag, translateNodeDrag } from './editor/geometry/move-selec
 import { installCircleTool } from './editor/ui/circle-tool.js';
 import { installRoadJunctionTools } from './editor/ui/road-junction-tools.js';
 import { installEngineeringTool } from './editor/ui/engineering-tool.js';
+import { installSketchTool } from './editor/sketch/tool.js';
 import { installRailwayTool } from './editor/ui/railway-tool.js';
 import { platformAxis, platformUsesTrack, reversePlatformTrack, syncPlatforms } from './editor/model/platforms.js';
 import { engineeringBisectorSnap, projectOnGuide } from './editor/geometry/engineering-alignment.js';
@@ -402,6 +403,7 @@ let selectionTools = null;
 let circleTool = null;
 let roadJunctionUI = null;
 let engineeringUI = null;
+let sketchUI = null;
 let railwayUI = null;
 let smartRoadUI = null;
 let administrativeUI = null, administrativeDrawingPlace = null;
@@ -812,7 +814,8 @@ function changed(label, options) {
     snapshotCache={project,revision:contentRevision,data:options.restoredData};
     persistedSnapshot=options.restoredRef?.__ofmp_history?{data:options.restoredData,ref:options.restoredRef}:null;
   }
-  if (!nameOnly && !referenceOnly && !rasterOnly && !extentOnly) invalidateScene({ ...options, platformsChanged });
+  if (!nameOnly && !referenceOnly && !rasterOnly && !extentOnly && !options?.sketchOnly)
+    invalidateScene({ ...options, platformsChanged });
   if (typeof autosave !== 'undefined') autosave.configure();
   dirty = true;
   if (mobile) {
@@ -849,10 +852,11 @@ function changed(label, options) {
     $('undo').disabled=!history.length;$('redo').disabled=!future.length;
     panels();return;
   }
-  if (nameOnly || referenceOnly || rasterOnly) {
+  if (nameOnly || referenceOnly || rasterOnly || options?.sketchOnly) {
     if (nameOnly) document.title = displayedProjectName() + ' — OFMP 1.0';
     else if (rasterOnly) paintRasterReferenceDrag();
-    else planetUI?.refreshReferences({ namesOnly: options.planetReferenceNamesOnly });
+    else if (referenceOnly) planetUI?.refreshReferences({ namesOnly: options.planetReferenceNamesOnly });
+    else sketchUI?.schedule();
     $('undo').disabled = !history.length;
     $('redo').disabled = !future.length;
   } else {
@@ -1204,6 +1208,7 @@ function clearCameraTransform() {
 }
 function placeCameraView(target) {
   map.setAttribute('viewBox', `${target.x} ${target.y} ${target.w} ${target.h}`);
+  sketchUI?.schedule();
   paintedView = { ...target };
   clearCameraTransform();
 }
@@ -1380,6 +1385,7 @@ function finishCameraPreview() {
 }
 let cameraOverlayScale = null;
 function previewCamera() {
+  sketchUI?.schedule();
   if (!cameraFramePending) cameraScreenRect = $('viewport').getBoundingClientRect();
   cameraFramePending = true;
   if (cameraIdleTimer !== null) clearTimeout(cameraIdleTimer);
@@ -2626,6 +2632,25 @@ function panels() {
       : row.dataset.referenceLayer === selectedReference.id);
     row.classList.toggle('current', !!current);
   });
+  if (sketchUI?.active()) {
+    const container = $('properties');
+    container.replaceChildren();
+    appendLayerProperties([active]);
+    if (mobile) {
+      const fields = $('androidSketchOptions');
+      fields.replaceChildren();
+      sketchUI.renderPanel(fields, true);
+      androidSelectionBar?.update();
+    } else {
+      sketchUI.renderPanel(container);
+      groupedPropertyTabs(container, 'sketch', `sketch:${project.id}`, {
+        hasSelection: false, showTransform: false, force: sketchUI.takeNavigation(),
+      });
+    }
+    sketchUI.schedule();
+    if (mobile && androidPropertySheet?.dialog.open) mountMobileProperties(container);
+    return;
+  }
   // A selected object always owns the inspector.  The old drawing-mode guard
   // discarded the selected feature whenever the active tool was still line,
   // polygon, or point, which made a real object click appear to have no tabs
@@ -3163,6 +3188,7 @@ function selectReference(id, { transform = false } = {}) {
   panels();
 }
 function setTool(value, preserve = false, options = {}) {
+  sketchUI?.close(false);
   stopMobileInsertion();
   transformOpen = !!options.transform;
   if (mobile) mobileTransform = null;
@@ -6105,7 +6131,7 @@ function replayLocalHistory(redo, stack) {
   } else {
     options = applyHistoryPoint(entry, redo);
   }
-  if (!entry.name && !entry.references)
+  if (!entry.name && !entry.references && !sketchUI?.active())
     setTool('select', false, { deferRender: true, preserveFill: !!fillUI?.isOpen(), railway: !!railwayUI?.isActive() });
   changed(undefined, { ...options, replaying: true });
   destination.push(source.pop());
@@ -6134,7 +6160,7 @@ function stepHistory(redo, preserveEngineering = false) {
         } else project[target.field] = redo ? target.after : target.before;
         (redo ? history : future).push(stack.pop());
         const refreshInspector = tool !== 'select' || !!nodeSet.size || !!referenceSelection;
-        if (!preserveEngineering && (target.point || (target.field === 'extent' && refreshInspector)))
+        if (!preserveEngineering && !sketchUI?.active() && (target.point || (target.field === 'extent' && refreshInspector)))
           setTool('select', false, { deferRender: true, preserveFill: !!fillUI?.isOpen(), railway: !!railwayUI?.isActive() });
         changed(undefined, { ...options, replaying: true, refreshInspector });
         if (start) (window.__ofmpHistoryTiming ||= []).push({ started: start, mode: 'delta',
@@ -6197,7 +6223,8 @@ function stepHistory(redo, preserveEngineering = false) {
       nodeSelection = null;
       continuing = null;
       const refreshInspector = tool !== 'select' || !!nodeSet.size || !!referenceSelection;
-      if (!preserveEngineering) setTool('select', false, { deferRender: true,preserveFill:!!fillUI?.isOpen(), railway:!!railwayUI?.isActive() });
+      if (!preserveEngineering && !sketchUI?.active())
+        setTool('select', false, { deferRender: true,preserveFill:!!fillUI?.isOpen(), railway:!!railwayUI?.isActive() });
       const partialIndex = !patch.extKeys.size && !patch.styleContextChanged && !Object.hasOwn(patch.fields, 'styles');
       const unchangedRoads = partialIndex && !patch.nodes.size && affected.every(({ before, after }) =>
         before?.geometry !== 'line' && after?.geometry !== 'line');
@@ -6786,7 +6813,8 @@ window.addEventListener('keydown', (e) => {
     cancelModifierNodeAction();
   if (soloModifier && tapAction && !e.repeat) {
     cancelModifierNodeAction();
-    if (cursorOnMap && tool === 'select' && !drag && !(railwayUI?.isActive()&&railwayUI.mode()==='turnout') &&
+    if (cursorOnMap && tool === 'select' && !drag && !sketchUI?.active() &&
+        !(railwayUI?.isActive()&&railwayUI.mode()==='turnout') &&
         !e.altKey && !e.metaKey &&
         !(e.key === 'Control' ? e.shiftKey : e.ctrlKey) &&
         !e.target.closest('input, textarea, select, [contenteditable="true"]') &&
@@ -6829,6 +6857,7 @@ window.addEventListener('keydown', (e) => {
     if (railwayUI.handleKey(e, config.shortcuts)) return;
   }
   if (dialog || e.target.closest('.popup-menu') && !key('measureObjects')) return;
+  if (sketchUI?.handleKey(e, config.shortcuts, input)) return;
   if (advanced?.toolKey(e, config.shortcuts)) return;
   if (tool === 'measure' && !input &&
       (key('undoNode') || key('undo')) && measurement?.points.length) {
@@ -7266,11 +7295,12 @@ const planetOverviewUnavailable = new Set([
   'insertNode', 'hole', 'snap', 'hideLayer', 'lockLayer', 'layerOpacity', 'viewOnly',
   'labels',
   'simplify', 'smooth', 'boolean', 'joinRoad', 'connector', 'roundabout', 'railwayDouble',
-  'railwayTurnout', 'railwayPlatform', 'engineering', 'fill', 'check', 'inspector',
+  'railwayTurnout', 'railwayPlatform', 'engineering', 'sketch', 'fill', 'check', 'inspector',
   'interface:showShortcutHints', 'interface:showLayerBadge', 'interface:showMapCaption',
   'interface:showDrawingToolbar',
 ]);
 function runCommand(action) {
+  if (sketchUI?.handlesCommand(action)) return sketchUI.selectionCommand(action);
   if (mobile && action === 'import') return openAndroidImport();
   if (mobile && ['shortcuts', 'interface:showShortcutHints'].includes(action)) return;
   if (action === 'importTerrain') return window.desktop?.decodeGeoTIFF && importer.chooseTerrain();
@@ -7331,6 +7361,7 @@ function runCommand(action) {
   if(action==='insertNode')return setTool('insert',false,{preserveSelection:true});
   if(action==='fill')return $('fillTool').click();
   if(action==='engineering')return engineeringUI?.begin();
+  if(action==='sketch')return sketchUI?.begin();
   if(action==='measure')return toggleMeasurement();
   if(action==='measureObjects')return toggleObjectMeasurement();
   if(action==='railwayDouble')return railwayUI?.begin('double');
@@ -7812,6 +7843,7 @@ async function loadProject(data, { keepPlanetEdit = false, deferWelcome = false,
   selectionTools?.cancel();
   smartRoadUI?.close();
   if (engineeringUI?.isActive()) engineeringUI.close();
+  sketchUI?.close(false);
   await advanced?.flush();
   markNodes(null, []);
   // Object URLs belong to the old project.  Releasing them before preparing
@@ -8146,7 +8178,8 @@ function updateOperationHint() {
     return;
   }
   if (!$('hint')) return;
-  const contextOverride = railwayUI?.isActive() ? railwayUI.hint() : roadJunctionUI?.isActive() ? roadJunctionUI.hint() :
+  const contextOverride = sketchUI?.active() ? sketchUI.hint() :
+    railwayUI?.isActive() ? railwayUI.hint() : roadJunctionUI?.isActive() ? roadJunctionUI.hint() :
     engineeringUI?.isActive() && !['line', 'polygon', 'point'].includes(tool)
       ? engineeringUI.hint() : smartRoadUI?.isActive() ? smartRoadUI.hint() : '';
   const config = settings(project);
@@ -8365,6 +8398,57 @@ function refreshEngineeringOverlay() {
       snapLayer.setAttribute(key, value);
   }
 }
+sketchUI = installSketchTool({
+  map, canvas: $('sketchCanvas'), bar: $('sketchOptions'), button: $('sketchTool'),
+  mobile,
+  project: () => project,
+  layer: () => active,
+  enabled: () => !isPlanet(project),
+  point: coord,
+  selectionModifier: event => event.altKey ? 'subtract' : event.shiftKey || additiveSelectionActive(event) ? 'add' : null,
+  showMenu,
+  view: () => view,
+  gridOrigin: () => {
+    const box = project.extensions.planetOrigin?.box;
+    const scale = project.extensions.planetWorkspaceScale || 1;
+    return box ? { x: -box.x / scale, y: -box.y / scale } : { x: 0, y: 0 };
+  },
+  locked: id => locked.has(id) || locked.has('group:' + category(id, project)?.group),
+  focusCanvas: () => { document.activeElement?.blur(); closeMenu(); },
+  showPanel: () => { if (!mobile) sidebars.openRight(); },
+  prepare: () => {
+    fillUI?.close();
+    engineeringUI?.close();
+    railwayUI?.close();
+    stopObjectMeasurement();
+    selected = [];
+    setTool('select', false);
+  },
+  panels, notify, updateHint: updateOperationHint,
+  updateToolbar: () => updateTouchToolbar(),
+  rememberSettings: () => { dirty = true; contentRevision++; snapshotCache = null; },
+  save: apply => edit(apply, '编辑手绘草图', {
+    sketchOnly: true, railwaysUnchanged: true, administrativeUnchanged: true,
+  }),
+  generate: (layer, geometry, polygons) => edit(() => {
+    for (const [outer, ...holes] of polygons) {
+      const feature = addFeature(project, layer, outer);
+      if (geometry === 'line') {
+        feature.nodes.push(feature.nodes[0]);
+        connectedNewRoad(feature);
+        for (const ring of holes) {
+          const inner = addFeature(project, layer, ring);
+          inner.nodes.push(inner.nodes[0]);
+          connectedNewRoad(inner);
+        }
+      } else if (holes.length) feature.holes = holes.map(ring => ring.map(point => {
+        const id = uid();
+        project.nodes[id] = point;
+        return id;
+      }));
+    }
+  }, '从草图生成路径', { appendOnly: geometry === 'polygon' }),
+});
 engineeringUI = installEngineeringTool({
   map, mobile,
   additiveSelection: event => additiveSelectionActive(event) || touchTools.add ||
@@ -8760,7 +8844,8 @@ const layerPicker = installLayerPicker({
   onConfirm: (item) => {fillUI?.pickedLayer(item);layerSearchOverlay?.close?.();},
   onClose: () => layerSearchOverlay?.close?.(),
   isInteracting: () => !!drag || ['line', 'polygon'].includes(tool),
-  ownsModifier: (event) => railwayUI?.isActive() && railwayUI.mode() === 'turnout' && matchesKey(event, settings(project).drawSnapModifier),
+  ownsModifier: (event) => sketchUI?.ownsModifierRelease(event) ||
+    railwayUI?.isActive() && railwayUI.mode() === 'turnout' && matchesKey(event, settings(project).drawSnapModifier),
   isBlocked: () => planetUI?.isPlacing(),
   ownsDrawing:()=>!!railwayUI?.ownsDrawKey() || !!engineeringUI?.ownsQuickDraw(),
   isSelectionOnly:()=>!!fillUI?.active(),
@@ -9153,8 +9238,9 @@ updateTouchToolbar = () => {
   continueButton.classList.toggle('active',!!continuing || tool === 'continue-pick');
   continueButton.setAttribute('aria-pressed',String(!!continuing || tool === 'continue-pick'));
   const selectButton = document.querySelector('[data-tool="select"]'), drawButton = document.querySelector('[data-tool="draw"]');
-  selectButton.classList.toggle('active',tool === 'select' && !touchTools.pan && !transformOpen);
-  selectButton.setAttribute('aria-pressed',String(tool === 'select' && !touchTools.pan && !transformOpen));
+  const selectActive = tool === 'select' && !touchTools.pan && !transformOpen && !sketchUI?.active();
+  selectButton.classList.toggle('active', selectActive);
+  selectButton.setAttribute('aria-pressed', String(selectActive));
   freeTransformButton.classList.toggle('active', transformOpen);
   freeTransformButton.disabled = !commandEnabled('freeTransform');
   freeTransformButton.setAttribute('aria-pressed', String(transformOpen));
@@ -9169,7 +9255,7 @@ $('tools').replaceChildren(
   separator(), ...geometryTools, moreButton,
   separator(), document.querySelector('[data-road-tool="road-join"]'), document.querySelector('[data-road-tool="road-connector"]'),
   document.querySelector('[data-road-tool="road-roundabout"]'), $('parallelRailwayTool'), $('turnoutRailwayTool'), $('platformRailwayTool'),
-  separator(), $('engineeringTool'), $('fillTool'),
+  separator(), $('engineeringTool'), $('sketchTool'), $('fillTool'),
 );
 toolActions.prepend(orthogonalButton, boxTool, magnet, snapMenuArrow);
 const canvasBar = document.querySelector('.canvas-bar');
@@ -9178,7 +9264,8 @@ if (mobile) {
   androidToolbar = installAndroidToolbar(canvasBar, {
     run: runCommand, closeDrawers: sidebars.closeMobile,
     closeActiveTool: () => {
-      if (railwayUI?.isActive()) railwayUI.close();
+      if (sketchUI?.active()) sketchUI.close();
+      else if (railwayUI?.isActive()) railwayUI.close();
       else if (engineeringUI?.isActive()) engineeringUI.close();
       else if (fillUI?.isOpen()) { fillUI.close(); setTool('select'); }
       else if (roadJunctionUI?.isActive()) roadJunctionUI.close();
@@ -9293,6 +9380,7 @@ if (mobile) {
   installAndroidSelectPicker();
   window.ofmpAndroidCheckpoint = () => { if (dirty) void autosave.tick(); return true; };
   window.ofmpAndroidBack = () => {
+    if (sketchUI?.closeBrushSize()) return true;
     if (document.activeElement?.matches('input:not([type="hidden"]), textarea, select')) {
       document.activeElement.blur();
       return true;
@@ -9310,6 +9398,7 @@ if (mobile) {
       if (dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
       return true;
     }
+    if (sketchUI?.cancelAreaPreview()) return true;
     const advancedPanel = $('advancedPanel');
     if (advancedPanel && !advancedPanel.hidden) { $('closeAdvanced').click(); return true; }
     if (administrativeUI?.isSetting()) { setTool('select'); return true; }
@@ -9359,6 +9448,8 @@ function installAndroidSelectionBar() {
   $('viewport').append(bar);
   const objects = document.createElement('div'), nodes = document.createElement('div');
   const images = document.createElement('div');
+  const sketch = document.createElement('div');
+  const viewport = $('viewport');
   const imageMore = androidButton('androidImageMore', '更多', 'more', () => openMore(imageMore, false));
   const add = (parent, id, label, icon, action) => {
     const button = androidButton(id, label, icon, typeof action === 'string' ? () => runCommand(action) : action);
@@ -9531,20 +9622,49 @@ function installAndroidSelectionBar() {
   const joinNodes = add(nodes, 'androidNodeJoin', '连接路径', 'connect', mergeSelected);
   const split = add(nodes, 'androidNodeBreak', '断开路径', 'disconnect', disconnectSelected);
   const nodeMore = add(nodes, 'androidNodeMore', '更多', 'more', () => openMore(nodeMore, true));
-  for (const button of [more, nodeMore, imageMore]) {
+  const sketchCommands = [
+    ['androidSketchCopy', '复制', 'copy', 'copy'],
+    ['androidSketchCut', '剪切', 'cut', 'cut'],
+    ['androidSketchDelete', '擦除选区内草图', 'trash', 'deleteFeature'],
+    ['androidSketchPaste', '粘贴', 'paste', 'paste'],
+  ].map(([id, label, icon, action]) => [add(sketch, id, label, icon, action), action]);
+  const openSketchMore = () => {
+    const bounds = sketchMore.getBoundingClientRect();
+    showMenu([
+      ['粘贴到原位置', 'pasteInPlace', 'paste'], ['水平翻转', 'flipHorizontal', 'flipX'],
+      ['垂直翻转', 'flipVertical', 'flipY'], ['填充选区', 'fillSelection', 'bucket'],
+      ['全选', 'selectAll', 'box'], ['取消选区', 'clearSelection', 'cancel'],
+    ].map(([label, command, icon]) => ({ label, icon: ['flipX', 'flipY'].includes(icon) ? androidIcon(icon) : editorToolIcon(icon),
+      disabled: !commandEnabled(command), action: () => runCommand(command),
+    })), bounds.right - 196, bounds.top - 6 * 44 - 12);
+  };
+  const sketchMore = add(sketch, 'androidSketchMore', '更多', 'more', openSketchMore);
+  for (const button of [more, nodeMore, imageMore, sketchMore]) {
     installSlidePicker(button, {
-      open: () => openMore(button, button === nodeMore),
+      open: () => button === sketchMore ? openSketchMore() : openMore(button, button === nodeMore),
       pick: (x, y) => document.elementFromPoint(x, y)?.closest('.popup-menu [role=menuitem]:not(:disabled)'),
       done: target => target ? target.click() : closeMenu(),
     });
   }
-  bar.append(objects, nodes, images);
+  bar.append(objects, nodes, images, sketch);
   return { update() {
+    const sketchSelecting = sketchUI?.selecting();
+    const parent = sketchSelecting ? $('sketchOptions') : viewport;
+    if (bar.parentElement !== parent) parent.append(bar);
+    sketch.hidden = !sketchSelecting;
+    if (sketchSelecting) {
+      bar.hidden = false;
+      objects.hidden = nodes.hidden = images.hidden = true;
+      viewport.classList.remove('android-selection-active');
+      bar.setAttribute('aria-label', t('选区操作'));
+      for (const [button, action] of sketchCommands) button.disabled = !commandEnabled(action);
+      return;
+    }
     const ref = referenceSelection ? mobileImageReference() : null;
     bar.hidden = !['select', 'box'].includes(tool) || (!selected.length && !referenceSelection) ||
       !!(referenceSelection && !ref) ||
       !!(railwayUI?.isActive() || engineeringUI?.isActive() || roadJunctionUI?.isActive() || fillUI?.isOpen());
-    bar.parentElement.classList.toggle('android-selection-active', !bar.hidden);
+    viewport.classList.toggle('android-selection-active', !bar.hidden);
     if (bar.hidden) return;
     images.hidden = !referenceSelection;
     if (referenceSelection) {
@@ -9594,6 +9714,22 @@ function installAndroidSelectionBar() {
 }
 
 function installAndroidChrome() {
+  const sketchBar = $('sketchOptions');
+  sketchBar.classList.add('android-floating-tools', 'android-tool-options');
+  $('viewport').append(sketchBar);
+  const sketchPrimitives = document.createElement('div');
+  sketchPrimitives.className = 'android-engineering-guides';
+  sketchBar.prepend(sketchPrimitives);
+  for (const [action, icon] of [['pencil', 'draw'], ['eraser', 'erase'], ['fill', 'bucket'],
+    ['selection', 'box'], ['generate', 'sketchGenerateArea'], ['exit', 'chevron']]) {
+    const control = sketchBar.querySelector(`[data-sketch="${action}"]`);
+    control.setAttribute('aria-label', action === 'exit' ? '收起工具栏' : control.textContent);
+    control.innerHTML = action === 'exit' ? androidIcon(icon) : editorToolIcon(icon);
+    if (['pencil', 'eraser', 'fill', 'selection'].includes(action)) sketchPrimitives.append(control);
+  }
+  const sketchFields = document.createElement('div');
+  sketchFields.id = 'androidSketchOptions';
+  sketchBar.querySelector('.engineering-actions').before(sketchFields);
   const workspace = document.querySelector('.workspace');
   const viewport = $('viewport');
   $('exportDialog').querySelector('h2').textContent = '导出图片';
