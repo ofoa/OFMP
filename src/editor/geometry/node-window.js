@@ -16,22 +16,27 @@ function projectState(project) {
   }
   return state;
 }
-function unregister(state, window) {
-  if (!window || window.feature.extensions?.svgSource) return;
-  for (const ids of window.ids)
-    for (const id of ids) {
+function unregister(window) {
+  if (!window.ownedIds) return;
+  const state = projectState(window.project);
+  if (window.revision === state.ordinaryRevision) {
+    for (const id of window.ownedIds) {
       const owners = state.owners.get(id);
       owners?.delete(window);
       if (owners?.size === 0) state.owners.delete(id);
     }
+  }
+  window.ownedIds = null;
 }
 function register(state, window) {
   if (window.feature.extensions?.svgSource) return;
-  for (const ids of window.ids)
-    for (const id of ids) {
-      if (!state.owners.has(id)) state.owners.set(id, new Set());
-      state.owners.get(id).add(window);
-    }
+  // Editors can splice a node chain while this window is still registered.
+  // Unregister the IDs actually added to the ownership index.
+  window.ownedIds = window.ids.length === 1 ? window.ids[0].slice() : window.ids.flat();
+  for (const id of window.ownedIds) {
+    if (!state.owners.has(id)) state.owners.set(id, new Set());
+    state.owners.get(id).add(window);
+  }
 }
 const intersects = (a, b) => !b || !(a.x2 < b.x || a.x > b.x2 || a.y2 < b.y || a.y > b.y2);
 const distance = (q, b) => Math.hypot(Math.max(b.x - q.x, 0, q.x - b.x2), Math.max(b.y - q.y, 0, q.y - b.y2));
@@ -335,8 +340,12 @@ export function nodeWindow(project, feature) {
     entry.ids.some((ids, i) => ids !== currentRings[i]) ||
     entry.lengths.some((length, i) => length !== currentRings[i]?.length)
   ) {
-    if (entry?.project === project && entry.revision === revision) unregister(state, entry);
-    entry?.disposeNativeIndexes();
+    if (entry) {
+      // The same feature may have been indexed through a viewport project.
+      // Deregister it from the project that originally indexed it.
+      unregister(entry);
+      entry.disposeNativeIndexes();
+    }
     entry = new NodeWindow(project, feature);
     entry.revision = revision;
     cache.set(feature, entry);
@@ -367,8 +376,8 @@ export function forgetNodeWindows(project, features, removedNodes = []) {
     state.owners.delete(id);
   }
   for (const entry of windows) {
-    if (entry?.project !== project) continue;
-    unregister(state, entry);
+    if (!entry) continue;
+    unregister(entry);
     entry.disposeNativeIndexes();
     if (cache.get(entry.feature) === entry) cache.delete(entry.feature);
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { nodeWindow, updateNodeWindows } from '../../src/editor/geometry/node-window.js';
+import { forgetNodeWindows, nodeWindow, updateNodeWindows } from '../../src/editor/geometry/node-window.js';
 
 test('incremental deletion drops obsolete smart-road render windows and updates surviving paths', () => {
   const project = { nodes: {
@@ -24,6 +24,51 @@ test('incremental deletion drops obsolete smart-road render windows and updates 
   assert.equal(nodeWindow(project, member).roots[0].y2, 20);
   assert.equal(nodeWindow(project, other), untouched);
   assert.doesNotThrow(() => updateNodeWindows(project, ['right']));
+});
+
+test('undo drops a displaced node window whose edited road also appeared in a render view', () => {
+  const project = { nodes: { a: { x: 0, y: 0 }, b: { x: 100, y: 0 } } };
+  const road = { id: 'member', geometry: 'line', nodes: ['a', 'b'] };
+  nodeWindow(project, road);
+
+  project.nodes.inserted = { x: 50, y: 20 };
+  road.nodes.splice(1, 0, 'inserted');
+  const view = { nodes: Object.create(project.nodes) };
+  nodeWindow(view, road);
+
+  // History replaces the feature rather than mutating the one from the old scene.
+  const restored = { ...road, nodes: ['a', 'b'] };
+  project.features = [restored];
+  forgetNodeWindows(project, [road], ['inserted']);
+  delete project.nodes.inserted;
+  project.nodes.b = { x: 100, y: 10 };
+  updateNodeWindows(project, ['inserted', 'b']);
+  assert.deepEqual(nodeWindow(project, restored).visible(null).map(({ q }) => q),
+    [{ x: 0, y: 0 }, { x: 100, y: 10 }]);
+});
+
+test('undo unregisters the original nodes after an in-place polygon hole edit', () => {
+  const project = { nodes: {
+    a: { x: 0, y: 0 }, b: { x: 100, y: 0 }, c: { x: 0, y: 100 },
+    d: { x: 10, y: 10 }, e: { x: 30, y: 10 }, f: { x: 10, y: 30 },
+  } };
+  const polygon = { id: 'area', geometry: 'polygon', nodes: ['a', 'b', 'c'], holes: [['d', 'e', 'f']] };
+  nodeWindow(project, polygon);
+
+  project.nodes.first = { x: 25, y: 10 };
+  project.nodes.second = { x: 20, y: 20 };
+  polygon.holes[0].splice(1, 1, 'first', 'second');
+  nodeWindow(project, polygon);
+
+  const restored = { ...polygon, holes: [['d', 'e', 'f']] };
+  project.features = [restored];
+  forgetNodeWindows(project, [polygon], ['first', 'second']);
+  delete project.nodes.first;
+  delete project.nodes.second;
+  project.nodes.e = { x: 30, y: 12 };
+  updateNodeWindows(project, ['first', 'second', 'e']);
+  assert.deepEqual(nodeWindow(project, restored).visible(null).filter(({ ring }) => ring).map(({ id }) => id),
+    ['d', 'e', 'f']);
 });
 
 test('moving the closing node updates both ends of a long closed line', () => {

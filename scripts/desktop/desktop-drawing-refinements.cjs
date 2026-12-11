@@ -93,6 +93,46 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
       await wait();
       assert.doesNotMatch(await run("document.getElementById('toast').textContent"), /读取历史记录失败/);
     };
+    await check('history undoes a member insertion immediately with the member selected', async () => {
+      for (const persistent of [false, true]) {
+        await load(`const {connectSmartRoadCrossings}=await import('./src/smart-roads/model/smart-topology.js');
+          const {deriveSmartProject}=await import('./src/smart-roads/model/derived-project.js');
+          const axis=addFeature(p,'primary',[{x:180,y:390},{x:820,y:390}],{
+            extensions:{smartRoad:{enabled:true,version:2,mode:'divided',forwardWidth:10,backwardWidth:10,medianWidth:32}}});
+          if (${persistent}) connectSmartRoadCrossings(p,axis);
+          const scene=deriveSmartProject(p);
+          const member=scene.features.find(f=>f.extensions?.smartPart?.parent===axis.id&&f.extensions.smartPart.band==='forward');
+          window.directUndoFixture={y:scene.nodes[member.nodes[0]].y};`);
+        const { y } = await run('directUndoFixture');
+        await input.click(await at(470, y));
+        const before = await state();
+        assert.equal(before.selected.length, 1);
+        const member = before.featureNodes.find(f => f.id === before.selected[0]);
+        assert.equal(member?.part, 'main');
+        await input.drag(await at(470, y), await at(470, y + 55));
+        const inserted = await state();
+        assert.deepEqual(inserted.selected, [member.id]);
+        assert.equal(inserted.featureNodes.find(f => f.id === member.id).nodes, member.nodes + 1);
+        await checkHistoryStep();
+        const undone = await state();
+        assert.deepEqual(undone.featureNodes, before.featureNodes);
+        assert.deepEqual(undone.selected, [member.id]);
+        await checkHistoryStep(true);
+        assert.deepEqual((await state()).featureNodes, inserted.featureNodes);
+
+        const added = inserted.featureNodes.find(f => f.id === member.id).points
+          .find(point => !member.points.some(original => original.x === point.x && original.y === point.y));
+        await input.drag(await at(added.x, added.y), await at(added.x + 18, added.y + 8));
+        const moved = await state();
+        const movedMember = moved.featureNodes.find(f => f.id === member.id);
+        assert.equal(movedMember.nodes, member.nodes + 1);
+        assert.notDeepEqual(movedMember.points, inserted.featureNodes.find(f => f.id === member.id).points);
+        await checkHistoryStep();
+        assert.deepEqual((await state()).featureNodes, inserted.featureNodes);
+        await checkHistoryStep(true);
+        assert.deepEqual((await state()).featureNodes, moved.featureNodes);
+      }
+    });
     await check('history restores a dragged member insertion with its smart centreline selected', async () => {
       await load(`p.defaults.primary.smartRoadEnabled=true;
         const {connectSmartRoadCrossings}=await import('./src/smart-roads/model/smart-topology.js');
