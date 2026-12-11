@@ -11,49 +11,54 @@ const cache = new WeakMap(),
 export function pedestrianCrossings(snapshot) {
   if (walkCache.has(snapshot)) return walkCache.get(snapshot);
   const prepared = preparedContext(snapshot),
-    points = new Map(),
+    contacts = new Map(),
     walks = new Set(['footway', 'path', 'pedestrian', 'steps']);
-  const add = (p, road, marked = false) => {
-    const key = `${p.x.toFixed(5)},${p.y.toFixed(5)}`,
-      old = points.get(key),
-      c = roadClass(road.category);
-    if (!old || marked || roadRank.get(c) < roadRank.get(old.road))
-      points.set(key, {
-        ...p,
-        id: 'walk:' + key,
-        road: c,
-        marked,
-        degree: 2,
-        members: [p],
-      });
-  };
+  const epsilon = 1e-9;
+  const approaches = (position, forward) =>
+    (position > epsilon ? (forward ? 1 : 2) : 0) |
+    (position < 1 - epsilon ? (forward ? 2 : 1) : 0);
   for (const f of snapshot.features) {
     if (f.geometry !== 'line' || !walks.has(f.category)) continue;
     for (let i = 1; i < f.rings[0].length; i++) {
       if ((f.kinds?.[i - 1] || 'ground') !== 'ground') continue;
       const a = f.rings[0][i - 1],
         b = f.rings[0][i],
-        d = { x: b.x - a.x, y: b.y - a.y };
+        d = { x: b.x - a.x, y: b.y - a.y },
+        level = f.levels?.[i - 1] ?? f.level ?? 0;
       for (const s of prepared.roadIndex.query(bounds([a, b], 1e-7))) {
-        if (s.feature.roundabout) continue;
+        if (s.feature.roundabout || s.level !== level) continue;
         const v = { x: s.b.x - s.a.x, y: s.b.y - s.a.y },
           den = cross(d, v);
         if (Math.abs(den) < 1e-10) continue;
         const w = { x: s.a.x - a.x, y: s.a.y - a.y },
           t = cross(w, v) / den,
           u = cross(w, d) / den;
-        if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9)
-          add({ x: a.x + d.x * t, y: a.y + d.y * t }, s.feature);
+        if (t < -epsilon || t > 1 + epsilon || u < -epsilon || u > 1 + epsilon) continue;
+        const p = { x: a.x + d.x * t, y: a.y + d.y * t },
+          key = `${p.x.toFixed(5)},${p.y.toFixed(5)}:${level}`,
+          length = Math.hypot(v.x, v.y), ux = v.x / length, uy = v.y / length,
+          road = roadClass(s.feature.category);
+        if (!contacts.has(key)) contacts.set(key, { p, axes: [] });
+        const { axes } = contacts.get(key);
+        // Merge approaches across vertices and split ways, but keep crossing
+        // carriageway directions at the same junction independent.
+        let axis = axes.find(axis => Math.abs(ux * axis.ux + uy * axis.uy) >= Math.SQRT1_2);
+        if (!axis) axes.push(axis = { ux, uy, road, motor: 0, walk: 0 });
+        const forward = ux * axis.ux + uy * axis.uy > 0;
+        axis.motor |= approaches(u, forward);
+        axis.walk |= approaches(t, (den < 0) === forward);
+        if (roadRank.get(road) < roadRank.get(axis.road)) axis.road = road;
       }
     }
   }
-  for (const f of snapshot.facilities || [])
-    if (f.category === 'crossing') {
-      const near = prepared.nearestRoad(f.point);
-      if (near && near.d <= (near.segment.feature.widthM || 0) / 2 + 1e-6)
-        add({ x: near.x, y: near.y }, near.segment.feature, true);
-    }
-  const result = [...points.values()];
+  const result = [];
+  for (const [key, { p, axes }] of contacts) {
+    // A T junction or a path that turns back on the same side has no crossing movement.
+    const candidates = axes.filter(axis => axis.motor === 3 && axis.walk === 3);
+    if (!candidates.length) continue;
+    const { road } = candidates.sort((a, b) => roadRank.get(a.road) - roadRank.get(b.road))[0];
+    result.push({ ...p, id: 'walk:' + key, road, degree: 2, members: [p] });
+  }
   walkCache.set(snapshot, result);
   return result;
 }
@@ -275,7 +280,10 @@ export function scatterSignals({
     occupied = new Set(),
     index = associationIndex(all),
     limit = data.signals.associationDistance90;
-  for (const p of existing) {
+  const markers = category === 'crossing'
+    ? [...existing, ...(snapshot.facilities || []).filter(f => f.category === 'crossing').map(f => f.point)]
+    : existing;
+  for (const p of markers) {
     let best = null,
       dist = Infinity;
     for (const entry of index.query({ x: p.x - limit, y: p.y - limit, x2: p.x + limit, y2: p.y + limit })) {

@@ -667,6 +667,26 @@ test("pedestrian crossings use actual ground intersections without guessing mid-
   };
   assert.equal(pedestrianCrossings(bridge).length, 0);
 });
+test("scatter places crossings only where a pedestrian route crosses through motor traffic", () => {
+  const points = (coordinates) => coordinates.map(([x, y]) => ({ x, y }));
+  const walk = (id, category, coordinates, extra = {}) => ({
+    id, category, role: "path", geometry: "line", rings: [points(coordinates)], ...extra,
+  });
+  const snapshot = { features: [
+    road("west", "primary", points([[0, 350], [550, 350]])),
+    road("east", "primary", points([[1000, 350], [550, 350]])),
+    road("dead-end", "primary", points([[850, 100], [850, 200]])),
+    walk("tee", "pedestrian", [[100, 100], [100, 350]]),
+    walk("touch-and-return", "footway", [[270, 280], [300, 350], [330, 280]]),
+    walk("north", "pedestrian", [[550, 100], [550, 350]]),
+    walk("south", "footway", [[550, 600], [550, 350]]),
+    walk("through", "pedestrian", [[700, 100], [700, 600]]),
+    walk("above", "footway", [[750, 100], [750, 600]], { levels: [1] }),
+    walk("along-dead-end", "pedestrian", [[800, 200], [900, 200]]),
+  ], facilities: [{ category: "crossing", point: { x: 450, y: 350 } }] };
+  assert.deepEqual(scatterFacilities({ snapshot, rings, category: "crossing", density: 10 }).points,
+    [{ x: 550, y: 350 }, { x: 700, y: 350 }]);
+});
 test("fill snapshots preserve building identity, background banks and grade/roundabout context", () => {
   const p = createProject(),
     b = addFeature(p, "building_office", box(0, 0, 100, 100).slice(0, -1));
