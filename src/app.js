@@ -5250,7 +5250,7 @@ function endDrag() {
         y2: Math.max(...extent.map((q) => q.y)),
       };
       const scopeAnchor = featureById(d.targetId) || selected.map(featureById).find(Boolean);
-      const ids = selectWithinRegion(box, d.freeform ? d.points : boxRegion(box), scopeAnchor);
+      const ids = selectObjects(scopeAnchor, box, d.freeform ? d.points : boxRegion(box));
       selected = [...new Set([...(d.add ? d.before : []), ...ids])];
       selectedSpan = null;
       suppressClick = true;
@@ -7207,14 +7207,17 @@ function beginAdministrativeDrawing(place) {
   selected=[];
   render();panels();
 }
-function selectWithinRegion(box, region, anchor, wholeCanvas = false) {
+function selectObjects(anchor, box, region) {
   const config = settings(project), layer = anchor?.category || active;
-  const group = selectionGroup(anchor, layer), z = osmZoom(zoomLevels.layoutScale);
-  const candidates = tileCache.querySource(project, revision, zoomLevels.layoutScale, box, visible)
+  const group = selectionGroup(anchor, layer);
+  // Selection uses project geometry, including objects omitted by the current display zoom.
+  if (box) tileCache.ensureSourceIndex(project, revision);
+  const candidates = (box ? tileCache.sourceCandidates(box) : project.features)
     .filter(f => editable(f) &&
       (!(config.boxSameLayer || config.boxSameSublayer) || selectionGroup(f, f.category) === group) &&
-      (!config.boxSameSublayer || f.category === layer) &&
-      (wholeCanvas || !isLabelFeature(f) || paintClass(f, project, z) !== 'marker' || hasRenderedLabel($('scene'), f.id)));
+      (!config.boxSameSublayer || f.category === layer));
+  if (!region) return candidates.map(f => f.id);
+  const z = osmZoom(zoomLevels.layoutScale);
   const water = waterSurfaceLayout(project, candidates, z);
   const fullyInside = config.boxFullyInside;
   return candidates.filter(f => {
@@ -7226,6 +7229,7 @@ function selectWithinRegion(box, region, anchor, wholeCanvas = false) {
   }).map(f => f.id);
 }
 function commandEnabled(action) {
+  if (sketchUI?.handlesCommand(action)) return sketchUI.commandEnabled(action);
   if (action === 'importTerrain') return !!window.desktop?.decodeGeoTIFF;
   if (action === 'exportTerrain') return !!project.extensions.terrainSources?.length;
   if (isPlanet(project) && !planetUI?.isEditing?.()) {
@@ -7343,8 +7347,7 @@ function runCommand(action) {
   if (action === 'selectAll') {
     const anchor = selected.map(featureById).find(Boolean);
     setTool('select', false, { preserveSelection: true });
-    const box = { x: 0, y: 0, x2: project.extent.width, y2: project.extent.height };
-    selected = selectWithinRegion(box, boxRegion(box), anchor, true);
+    selected = selectObjects(anchor);
     selectedSpan = null;
     markNodes(null, []);
     render();

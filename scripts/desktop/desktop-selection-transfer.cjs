@@ -235,9 +235,55 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
         } else await input.drag(await at(100, 50), await at(500, 270));
         await wait();
         const ids = await run('window.__fixture');
-        assert.deepEqual(new Set((await state()).selected), new Set(scope === 'all' ? Object.values(ids) : scope === 'group' ? [ids.road, ids.other] : [ids.road]));
+        const expected = new Set(scope === 'all' ? Object.values(ids) : scope === 'group' ? [ids.road, ids.other] : [ids.road]);
+        assert.deepEqual(new Set((await state()).selected), expected);
+        await input.keyDown('Control'); await input.key('a'); await input.keyUp('Control');
+        await wait();
+        assert.deepEqual(new Set((await state()).selected), expected, 'Select All uses the same layer filters as region selection');
       });
     }
+    for (const mode of ['box', 'free', 'all']) await check(`16-selection-below-display-zoom-${mode}`, async () => {
+      await load(`
+        p.extensions.display.minZoom={primary:0,park:24,label_suburb:24};
+        p.extensions.layers={hidden:['secondary'],locked:['rail']};
+        const road=addFeature(p,'primary',[{x:160,y:170},{x:260,y:170}]);
+        const land=addFeature(p,'park',[{x:300,y:75},{x:360,y:75},{x:360,y:135},{x:300,y:135}]);
+        const label=addFeature(p,'label_suburb',[{x:415,y:215}],{name:'低缩放不可见地名'});
+        const hidden=addFeature(p,'secondary',[{x:165,y:200},{x:245,y:200}]);
+        const locked=addFeature(p,'rail',[{x:165,y:225},{x:245,y:225}]);
+        const outside=addFeature(p,'primary',[{x:505,y:280},{x:625,y:280}]);
+        window.__fixture={road:road.id,land:land.id,label:label.id,hidden:hidden.id,locked:locked.id,outside:outside.id};
+      `, { lodEnabled: true, boxFreeform: mode === 'free', boxFullyInside: true });
+      const ids = await run('window.__fixture');
+      const painted = await run(`[...document.querySelectorAll('#scene [data-id]')].map(e=>e.dataset.id)`);
+      assert.ok(painted.includes(ids.road), 'the road must be drawn at the current zoom');
+      assert.ok(!painted.includes(ids.land) && !painted.includes(ids.label), 'the park and label must be below their display zoom');
+      if (mode === 'all') {
+        await input.keyDown('Control'); await input.key('a'); await input.keyUp('Control');
+      } else if (mode === 'free') {
+        const corners = await Promise.all([[110, 45], [480, 45], [480, 260], [110, 260], [110, 45]].map(point => at(...point)));
+        await input.move(corners[0]); await input.down(corners[0]);
+        for (const corner of corners.slice(1)) { await input.move(corner, 12); await wait(45); }
+        await input.up(corners.at(-1));
+      } else {
+        await input.drag(await at(110, 45), await at(480, 260));
+      }
+      await wait();
+      const before = await state();
+      const expected = [ids.road, ids.land, ids.label];
+      if (mode === 'all') expected.push(ids.outside);
+      assert.deepEqual(new Set(before.selected), new Set(expected));
+      await input.keyDown('Shift'); await input.key('h'); await input.keyUp('Shift');
+      await wait();
+      const after = await state();
+      const minPlusMax = mode === 'all' ? 160 + 625 : 160 + 415;
+      for (const feature of before.featureNodes) {
+        const points = after.featureNodes.find(entry => entry.id === feature.id).points;
+        const expectedPoints = !expected.includes(feature.id) ? feature.points :
+          feature.points.map(point => ({ ...point, x: minPlusMax - point.x }));
+        assert.deepEqual(points, expectedPoints, feature.id);
+      }
+    });
     await fs.writeFile(path.join(output, 'results.json'), JSON.stringify({ results, failures }, null, 2));
     console.log('SELECTION_TRANSFER_RESULT', JSON.stringify({ output, passed: results.length - failures.length, failed: failures.length, failures }));
     clearTimeout(timer); app.exit(failures.length ? 1 : 0);
