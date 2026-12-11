@@ -4,6 +4,7 @@ import { isTextFeature } from './catalog.js';
 import { withSettingsCache, baseMinimumZoom, defaultPriority } from '../state/settings.js';
 import { displayZoomOverride } from '../state/display-zoom.js';
 import { withProjectCatalog, isCustomObjectCategory } from './project-catalog.js';
+import { defaultIconCollision, defaultIconCollisionPriority } from './style-resource.js';
 
 let renderCache = null,
   renderLayers = null;
@@ -116,6 +117,8 @@ const PAINT_KEYS = Object.freeze([
   'iconShape',
   'iconStrokeWidthPx',
   'iconStrokeColor',
+  'iconCollision',
+  'iconCollisionPriority',
   'occlusionStructure',
   'paintClass',
   'fillPattern',
@@ -167,7 +170,8 @@ const colorKeys = new Set(COLOR_KEYS);
 const widthKeys = new Set(WIDTH_KEYS);
 const paintKeys = new Set(PAINT_KEYS);
 const labelStyleKeys = new Set(LABEL_STYLE_KEYS);
-const pointIconKeys = new Set(['iconVisible', 'iconSvg', 'iconShape', 'iconSizePx', 'iconStrokeWidthPx', 'iconStrokeColor']);
+const pointIconKeys = new Set(['iconVisible', 'iconSvg', 'iconShape', 'iconSizePx', 'iconStrokeWidthPx', 'iconStrokeColor',
+  'iconCollision', 'iconCollisionPriority']);
 const isStyleRecord = (value) => value && typeof value === 'object' && !Array.isArray(value);
 function clearOtherOutlineWidth(target, source) {
   // A saved full casing and an authored visible outline are alternative representations.
@@ -197,7 +201,8 @@ export function initializeObjectPaint(project, features = project.features || []
     let paint = paintByLayer.get(feature.category);
     if (!paint) {
       const defaults = project.styles?.[feature.category] || {};
-      paint = PAINT_KEYS.filter((key) => key !== 'occlusionStructure' && defaults[key] !== undefined &&
+      paint = PAINT_KEYS.filter((key) => !['occlusionStructure', 'iconCollision', 'iconCollisionPriority'].includes(key) &&
+        defaults[key] !== undefined &&
         !(isTextFeature(feature) && pointIconKeys.has(key)))
         .map((key) => [key, defaults[key]]);
       paintByLayer.set(feature.category, paint);
@@ -510,6 +515,11 @@ function computeResolvedStyle(project, feature, zoom = null) {
     ...objectStyle,
     ...objectRangeStyle,
   };
+  if (feature.geometry === 'point' || feature.geometry === 'polygon') {
+    const collision = result.iconCollision ?? defaultIconCollision(feature.category);
+    if (collision !== undefined) result.iconCollision = collision;
+    if (collision === 'cross') result.iconCollisionPriority ??= defaultIconCollisionPriority(feature.category);
+  }
   clearOtherOutlineWidth(result, mergeStyleRecords(objectStyle, objectRangeStyle));
   if (layer.roadRef || range?.roadRef || objectStyle.roadRef || objectRangeStyle.roadRef)
     result.roadRef = { ...layer.roadRef, ...range?.roadRef, ...objectStyle.roadRef, ...objectRangeStyle.roadRef };

@@ -35,3 +35,11 @@ for (const bundle of [OSM_CARTO_STYLE, GRAY_STYLE, DARK_STYLE, BRIGHT_STYLE]) {
 }
 export const STYLE_PRESETS = Object.freeze({ osm: OSM_CARTO_STYLE, gray: GRAY_STYLE, dark: DARK_STYLE, bright: BRIGHT_STYLE, apple: DARK_STYLE });
 export const stylePreset = id => STYLE_PRESETS[id] ? structuredClone(STYLE_PRESETS[id]) : null;
+
+export function defaultIconCollision(categoryId) {
+  return OSM_CARTO_STYLE.styles[categoryId]?.iconCollision;
+}
+
+export function defaultIconCollisionPriority(categoryId) {
+  return OSM_CARTO_STYLE.styles[categoryId]?.iconCollisionPriority ?? 0;
+}

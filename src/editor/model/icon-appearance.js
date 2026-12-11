@@ -1,6 +1,7 @@
 import { mapSymbol } from '../render/map-symbols.js';
 
 export const ICON_SHAPES = ['circle', 'square', 'triangle', 'custom'];
+export const ICON_COLLISION_MODES = ['allow', 'layer', 'cross'];
 
 const oldPointKeys = ['iconMode', 'iconSimplifyZoom', 'iconSimplifyShape'];
 const oldAreaKeys = ['largeAreaEnabled', 'largeAreaMinZoom', 'largeAreaPixels'];

@@ -5,7 +5,7 @@ import { initializeObjectPaint } from './style-resolver.js';
 import { migrateCircleStyleBundle, projectLayerDefinitions } from './project-catalog.js';
 import { ensureAdministrativeTextStyle } from './administrative-style.js';
 import { migrateFacilityStyleBundle } from './area-facilities.js';
-import { ICON_SHAPES, migrateIconAppearance } from './icon-appearance.js';
+import { ICON_COLLISION_MODES, ICON_SHAPES, migrateIconAppearance } from './icon-appearance.js';
 import { migrateLegacyLayerPlane, normalizeStyleZoomRanges, removePolygonLineWidths, removeRetiredAppearance, removeInvisibleZoomRules } from './style-range-authoring.js';
 import { normalizeProjectLineStyles } from './line-style-schema.js';
 import { migrateGeometryPaintClass, validPaintClass } from '../geometry/paint-order.js';
@@ -142,6 +142,11 @@ function validateStyleObject(style, id = '') {
       throw Error('样式图标 XML 无效：' + id);
   }
   if (style.iconShape !== undefined && !ICON_SHAPES.includes(style.iconShape)) throw Error('图标形状无效：' + id);
+  if (style.iconCollision !== undefined && !ICON_COLLISION_MODES.includes(style.iconCollision))
+    throw Error('图标避让方式无效：' + id);
+  if (style.iconCollisionPriority !== undefined &&
+    (!numeric(style.iconCollisionPriority) || Number(style.iconCollisionPriority) < 0 || Number(style.iconCollisionPriority) > 100))
+    throw Error('图标避让优先级应为 0–100：' + id);
   if (
     style.areaStrokeWidthPx !== undefined &&
     (!Number.isFinite(Number(style.areaStrokeWidthPx)) || Number(style.areaStrokeWidthPx) < 0)

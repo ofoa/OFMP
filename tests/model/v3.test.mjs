@@ -221,8 +221,9 @@ test('education and rail/metro stations retain their semantic fields and station
   const p = createProject();
   const land = addFeature(p, 'education', pts([0, 0], [100, 0], [100, 100]));
   assert.equal(land.properties.education, 'school');
-  for (const type of ['rail_station', 'metro_station']) {
-    const f = addFeature(p, type, pts([50, 50]));
+  // Place these independently so the symbol assertions test the layer styles.
+  for (const [type, x] of [['rail_station', 200], ['metro_station', 400]]) {
+    const f = addFeature(p, type, pts([x, 50]));
     assert.equal(f.properties.station, type==='metro_station'?'subway':'station');
     assert.match(drawing(p), new RegExp('data-map-symbol="' + type + '"'));
   }

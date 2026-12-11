@@ -1,5 +1,6 @@
 import { canvasColor } from '../model/style-theme.js';
 import { areaIconAnchor, areaIconVisible } from './area-icon.js';
+import { iconBounds, iconSvgBox, rejectedIcons } from './icon-placement.js';
 import { embeddedSvg } from './svg-embed.js';
 import {styleLayoutScale} from './style-zoom.js';
 import {withDisplayZoom}from '../state/display-zoom.js';
@@ -521,6 +522,10 @@ function roadStroke(p, f, scale, layoutScale, viewport, renderCasing) {
   }
   return markup;
 }
+function pointIconSvg(style, categoryId) {
+  return style.iconSvg || mapSymbol(categoryId, esc(style.color));
+}
+
 function icon(p, f, scale, anchor = null, style = null, symbolCategory = f.category) {
   const q = anchor || p.nodes[f.nodes[0]],
     s = style || featureStyle(p, f, scale);
@@ -536,9 +541,8 @@ function icon(p, f, scale, anchor = null, style = null, symbolCategory = f.categ
           : `<circle r="${size}" fill="${color}" data-icon-shape="circle"/>`;
     return `<g data-map-symbol="${esc(f.category)}">${mark}</g>`;
   };
-  let mark = shape !== 'custom' ? simpleMark() : s.iconSvg
-    ? inlineIconSvg(s.iconSvg, symbolCategory, s.iconSizePx, s.color, f.id)
-    : inlineIconSvg(mapSymbol(symbolCategory, esc(s.color)), symbolCategory, s.iconSizePx, s.color, f.id);
+  let mark = shape !== 'custom' ? simpleMark() :
+    inlineIconSvg(pointIconSvg(s, symbolCategory), symbolCategory, s.iconSizePx, s.color, f.id);
   if (!mark) {
     if (f.category === 'tree')
       mark =
@@ -567,19 +571,7 @@ function inlineIconSvg(svg, categoryId = '', sizePx = null, color = null, namesp
   if (color && !/\bcurrentColor\b/i.test(text) && fillColors.length === 1)
     text = text.replace(/\bfill\s*=\s*(["'])(#[\da-f]{3,8})\1/gi, `fill="${esc(color)}"`);
   const root = text.match(/^<svg\b([^>]*)>/i)?.[1] || '';
-  const viewBox = root
-    .match(/\bviewBox\s*=\s*(["'])([^"']+)\1/i)?.[2]
-    ?.trim()
-    .split(/[\s,]+/)
-    .map(Number);
-  const width = Number(root.match(/\bwidth\s*=\s*(["'])([^"']+)\1/i)?.[2]);
-  const height = Number(root.match(/\bheight\s*=\s*(["'])([^"']+)\1/i)?.[2]);
-  const box =
-    viewBox?.length === 4 && viewBox.every(Number.isFinite)
-      ? viewBox
-      : Number.isFinite(width) && Number.isFinite(height)
-        ? [0, 0, width, height]
-        : null;
+  const box = iconSvgBox(svg);
   // Point symbols are authored in SVG viewBox coordinates (whose origin is
   // normally the top-left). The feature coordinate is the anchor, so move the
   // symbol's visual centre to (0, 0) before the outer point translation.
@@ -802,12 +794,53 @@ function drawProject(
     if(!inlineTextMarks.has(feature.id))inlineTextMarks.set(feature.id,[]);
     inlineTextMarks.get(feature.id).push(mark);
   }
+  const paintOpacity = (feature) => {
+    const opacity = feature.category ? featureOpacity(p, feature) : 1;
+    return featureOpacityOverride ? featureOpacityOverride(feature, p, opacity) : opacity;
+  };
   const paint = (f, markup) => {
     const feature = byId.get(f.id) || f;
-    const baseOpacity = feature.category ? featureOpacity(p, feature) : 1,
-      opacity = featureOpacityOverride ? featureOpacityOverride(feature, p, baseOpacity) : baseOpacity;
+    const opacity = paintOpacity(feature);
     return layerWrap(feature,opacity < 1 ? `<g opacity="${opacity}">${markup}</g>` : markup);
   };
+  const areaIcons = [], pointIcons = [], collisionCandidates = [];
+  const addIconCandidate = (feature, style, anchor, size, svg, outline = 0, fallbackHeight = size) => {
+    const mode = style.iconCollision;
+    if ((mode !== 'layer' && mode !== 'cross') || paintOpacity(feature) <= 0) return;
+    const box = iconBounds(anchor, scale, size, svg, outline, fallbackHeight);
+    if (box) collisionCandidates.push({
+      box, id: feature.id, category: feature.category, mode,
+      priority: mode === 'cross' ? Number(style.iconCollisionPriority) || 0 : 0,
+    });
+  };
+  for (const feature of originals) {
+    if (feature.geometry === 'line' || !entry.geometryVisible.has(feature.id)) continue;
+    const style = featureStyle(p, feature, scale);
+    if (feature.geometry === 'point') {
+      const anchor = p.nodes[feature.nodes[0]];
+      if (!anchor || (style.iconVisible ?? !isLabelFeature(feature)) !== true || Number(style.opacity ?? 1) <= 0) continue;
+      pointIcons.push(feature);
+      if (style.iconCollision !== 'layer' && style.iconCollision !== 'cross') continue;
+      const custom = !style.iconShape || style.iconShape === 'custom';
+      const svg = custom ? pointIconSvg(style, feature.category) : '';
+      const tree = custom && !svg && feature.category === 'tree';
+      const railCrossing = custom && !svg && feature.category === 'rail_crossing';
+      const size = tree || railCrossing ? 10 : svg ? Number(style.iconSizePx) : Number(style.iconSizePx ?? 4);
+      addIconCandidate(feature, style, anchor, size, svg, Math.max(0, Number(style.iconStrokeWidthPx) || 0),
+        tree ? 14 : size);
+    } else if (feature.geometry === 'polygon' && !waterClipOnly?.has(feature.id)) {
+      const marker = style.areaIcon;
+      if (!areaIconVisible(p, feature, marker, zoom)) continue;
+      const size = marker.sizePx || 14;
+      const anchor = areaIconAnchor(p, feature, size / scale, geometryRevision ?? revision);
+      if (!anchor) continue;
+      areaIcons.push({ feature, anchor, marker, size, color: marker.color || style.color || '#666666' });
+      addIconCandidate(feature, style, anchor, size, marker.svg);
+    }
+  }
+  const iconCollisions = rejectedIcons(collisionCandidates, scale);
+  const inlineIconIds = new Set(highPlane ? [] : pointIcons
+    .filter(f => planeOf(f) !== 'marker' && !iconCollisions.has(f.id)).map(f => f.id));
   const smartClips = { ids: new Map(), markup: '' };
   const paintGeometry = (f, markup) => {
     if (railwayLockMode === 'platform' && isRail(f.category) && f.geometry === 'line')
@@ -831,7 +864,7 @@ function drawProject(
     referenceVisibleOverride ||
     referenceOpacityOverride
       ? null
-      : JSON.stringify([geometryRevision, sourceTile.bounds, scale, layoutScale, viewport, references, background, railwayEditing,railwayLockMode]);
+      : JSON.stringify([geometryRevision, sourceTile.bounds, scale, layoutScale, viewport, references, background, railwayEditing, railwayLockMode, [...inlineIconIds]]);
   const savedPaint = paintKey && engine.retainedPaint;
   let retainedGeometryPlan=savedPaint?.plan||null;
   let roadBands = savedPaint?.roadBands;
@@ -1101,7 +1134,7 @@ function drawProject(
         parts.push(layerWrap(f,paintGeometry(f, markup)));
       } else if (f.geometry === 'point') {
         if(inlineText(f))for(const[index,mark]of(inlineTextMarks.get(f.id)||[]).entries())parts.push(paint(f,decoration(mark,scale,index)));
-        if(!highPlane&&planeOf(f)!=='marker')parts.push(paint(f,icon(p,f,scale)));
+        if(inlineIconIds.has(f.id))parts.push(paint(f,icon(p,f,scale)));
       }
       else if (road(f)) band = emitRoadGroup(roadGroupOf.get(f));
       else {
@@ -1131,18 +1164,13 @@ function drawProject(
   // Area symbols are cartographic markers, independent of their fill plane.
   // Emit them with the point overlay so buildings, roads and later land fills
   // cannot cover them. Text still uses the normal label collision pass.
-  const areaMarks=originals.filter(f=>f.geometry==='polygon'&&!waterClipOnly?.has(f.id)&&
-    (!entry.geometryVisible||entry.geometryVisible.has(f.id))).flatMap(f=>{
-    const style=featureStyle(p,f,scale),marker=style.areaIcon;
-    if(!areaIconVisible(p,f,marker,osmZoom(scale)))return [];
-    const anchor=areaIconAnchor(p,f,(marker.sizePx||14)/scale,geometryRevision??revision);
-    if (!anchor) return [];
-    const color = marker.color || style.color || '#666666';
-    const svg = inlineIconSvg(marker.svg, f.category, marker.sizePx || 14, color, f.id);
+  const areaMarks=areaIcons.flatMap(({feature:f, anchor, marker, size, color})=>{
+    if (iconCollisions.has(f.id)) return [];
+    const svg = inlineIconSvg(marker.svg, f.category, size, color, f.id);
     return svg ? [paint(f, `<g data-area-icon="${esc(f.id)}" opacity="${Number(marker.opacity ?? 1)}" color="${esc(color)}" transform="translate(${anchor.x} ${anchor.y}) scale(${1 / scale})"><g data-id="${esc(renderObjectId(f))}">${svg}</g></g>`)] : [];
   });
-  const points = originals
-    .filter((f) => f.geometry === 'point' && (highPlane || planeOf(f)==='marker') && (!entry.geometryVisible || entry.geometryVisible.has(f.id)))
+  const points = pointIcons
+    .filter((f) => (highPlane || planeOf(f)==='marker') && !iconCollisions.has(f.id))
     .sort(
       (a, b) =>
         comparePaintAtZoom(a, b) ||
@@ -1178,7 +1206,7 @@ function drawProject(
   sceneParts?.({
     geometry: streamSceneParts && retainedGeometryPlan ? null : geometryMarkup + '</g>',
     decorations: streamSceneParts ? null : decorations,
-    geometryPlan: retainedGeometryPlan, bottom,
+    geometryPlan: retainedGeometryPlan, bottom, iconCollisions,
     ...(streamSceneParts ? { decorationItems, roadBands } : {}),
   });
   if (onStage) onStage('decorations', performance.now());

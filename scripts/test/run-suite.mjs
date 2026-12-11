@@ -81,6 +81,7 @@ const files = [
   "tests/model/connection-selection.test.mjs",
   "tests/geometry/circle-construction.test.mjs",
   "tests/render/osm-icon-simplification.test.mjs",
+  "tests/render/icon-placement.test.mjs",
   "tests/smart-roads/driving-side-regressions.test.mjs",
   "tests/render/gray-style-and-structure.test.mjs",
   "tests/render/osm-text-halo-source.test.mjs",

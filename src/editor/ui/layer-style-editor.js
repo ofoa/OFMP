@@ -9,6 +9,7 @@ import { baseMinimumZoom } from '../state/settings.js';
 import { validateStyleBundle, STYLE_FORMAT, STYLE_VERSION } from '../model/style-io.js';
 import { showForm } from './form.js';
 import { lineFamily } from '../model/style-resolver.js';
+import { defaultIconCollision, defaultIconCollisionPriority } from '../model/style-resource.js';
 import { objectAppearanceFromCategory, applyObjectStyleEdit, recolorLayer,
   equalStyleValue, sharedStyleValues, applySharedStyleChanges } from '../model/layer-style-edit.js';
 import { mountRecentPalette } from './color-control.js';
@@ -140,6 +141,13 @@ export function layerStyleDialog(project, id, apply, options = {}) {
   const opacity = (key, value, path) =>
     number(key, styleOpacityLabel(path.join('.')), value == null ? '' : Number((value * 100).toPrecision(14)), path, { max: 100 });
   const color = (key, title, value, path) => bind(key, title, value, path, { type: 'color' });
+  const iconCollisionControls = () => [
+    bind('iconCollision', '图标避让', style.iconCollision ?? defaultIconCollision(targetId) ?? 'allow', ['iconCollision'], {
+      options: [['allow', '允许重叠'], ['layer', '同图层避让'], ['cross', '跨图层避让']],
+    }),
+    number('iconCollisionPriority', '图标避让优先级', style.iconCollisionPriority ??
+      defaultIconCollisionPriority(targetId), ['iconCollisionPriority'], { max: 100 }),
+  ];
   const basic = [
     ...(!objectMode ? [
       field('appearanceCategory','从图层复制外观',categories.find(item=>item.id!==targetId&&objectType(item)===objectType(c))?.id,{options:categories.filter(item=>item.id!==targetId&&objectType(item)===objectType(c)&&!isCustomObjectCategory(item.id)).map(item=>[item.id,`${item.group} · ${item.name}`])}),
@@ -205,6 +213,7 @@ export function layerStyleDialog(project, id, apply, options = {}) {
             'areaIcon',
             'minAreaPx',
           ]),
+          ...iconCollisionControls(),
           field('iconImport', '导入 SVG 图标…', '', { type: 'button' }),
           field('iconReset', '移除 SVG 图标', '', { type: 'button' }),
           field('iconName', 'SVG 图标文件名', style.areaIcon?.sourceName || '', {}),
@@ -327,6 +336,7 @@ export function layerStyleDialog(project, id, apply, options = {}) {
               max: 32,
             }),
             color('iconStrokeColor', '图标描边颜色', style.iconStrokeColor || '#ffffff', ['iconStrokeColor']),
+            ...iconCollisionControls(),
             field('iconImport', '导入自定义 SVG 图标…', '', { type: 'button' }),
             field('iconReset', '移除自定义图标', '', { type: 'button' }),
             field('iconName', '自定义图标文件名', style.iconSourceName || ''),
@@ -865,6 +875,18 @@ export function layerStyleDialog(project, id, apply, options = {}) {
     for (const control of [visible, shape, source])
       control.addEventListener('input', updatePointIcon);
     updatePointIcon();
+  }
+  if (c.geometry === 'point' || c.geometry === 'polygon') {
+    const visible = input(c.geometry === 'point' ? 'iconVisible' : 'areaIconEnabled');
+    const mode = input('iconCollision');
+    const priority = input('iconCollisionPriority');
+    const updateIconCollision = () => {
+      const enabled = visible.checked || !!visible.dataset.categoryMixed;
+      mode.closest('label').hidden = !enabled;
+      priority.closest('label').hidden = !enabled || (mode.value !== 'cross' && !mode.dataset.categoryMixed);
+    };
+    for (const control of [visible, mode]) control.addEventListener('input', updateIconCollision);
+    updateIconCollision();
   }
   const zoomPanel = input('minZoom').closest('.form-tab-panel');
   const host = document.createElement('div');

@@ -142,7 +142,7 @@ function updateGeometryPlan(scene, plan, patchRoadBands) {
     }
   state.items = next;
 }
-export function updateRetainedScene(element, { geometry, decorations, geometryPlan }, { patchRoadBands = false, patchDecorations = false } = {}) {
+export function updateRetainedScene(element, { geometry, decorations, geometryPlan, iconCollisions }, { patchRoadBands = false, patchDecorations = false } = {}) {
   let scene = scenes.get(element);
   if (!scene || scene.geometryNode.parentNode !== element || scene.decorationNode.parentNode !== element) {
     const geometryNode = document.createElementNS(svgNS, 'g');
@@ -170,6 +170,11 @@ export function updateRetainedScene(element, { geometry, decorations, geometryPl
     scene.decorations = decorations;
     scene.labelNodes = null;
   }
+  scene.iconCollisions = iconCollisions;
+}
+
+export function hasSuppressedIcon(element, id) {
+  return scenes.get(element)?.iconCollisions?.has(id) ?? false;
 }
 
 function parseCameraBatch(batch) {
@@ -354,7 +359,7 @@ export async function prepareCameraScene(element, parts, valid, reuseGeometry = 
     }
     scenes.set(element, {
       geometryNode, decorationNode, geometryPlan,
-      geometry: parts.geometry, decorations: parts.decorations,
+      geometry: parts.geometry, decorations: parts.decorations, iconCollisions: parts.iconCollisions,
     });
   };
 }

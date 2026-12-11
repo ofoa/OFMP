@@ -2101,6 +2101,8 @@
       }
     },
     "education": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "color": "#e4ebf2",
       "areaStrokeWidthPx": 0,
       "areaIcon": {
@@ -2128,6 +2130,8 @@
       }
     },
     "hospital_area": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "color": "#fceeea",
       "areaStrokeWidthPx": 0,
       "areaIcon": {
@@ -2155,6 +2159,8 @@
       }
     },
     "university": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "color": "#e6eef5",
       "areaStrokeWidthPx": 0,
       "areaIcon": {
@@ -2182,6 +2188,8 @@
       }
     },
     "college": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "color": "#e8eef5",
       "areaStrokeWidthPx": 0,
       "areaIcon": {
@@ -2236,6 +2244,8 @@
       }
     },
     "parking": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "color": "#eceaeb",
       "areaStrokeWidthPx": 0,
       "areaIcon": {
@@ -4385,6 +4395,8 @@
       }
     },
     "rail_station": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 6,
@@ -4409,6 +4421,8 @@
       }
     },
     "rail_halt": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "iconVisible": false,
       "iconSizePx": 6,
       "iconStrokeWidthPx": 0,
@@ -4430,6 +4444,8 @@
       }
     },
     "metro_station": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 6,
@@ -4454,6 +4470,8 @@
       }
     },
     "subway_entrance": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 10,
       "iconStrokeWidthPx": 0,
@@ -4476,6 +4494,8 @@
       }
     },
     "tram_stop": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 6,
@@ -4500,6 +4520,7 @@
       }
     },
     "bus_stop": {
+      "iconCollision": "layer",
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 10,
@@ -4523,6 +4544,8 @@
       }
     },
     "public_transport_platform": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -4544,6 +4567,8 @@
       }
     },
     "platform_point": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 15,
       "iconStrokeWidthPx": 0,
@@ -4566,6 +4591,8 @@
       }
     },
     "taxi": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -4588,6 +4615,8 @@
       }
     },
     "ferry_terminal": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -4610,6 +4639,8 @@
       }
     },
     "aerialway_station": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -4631,6 +4662,8 @@
       }
     },
     "airport": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "iconVisible": false,
       "color": "#537db0",
       "label": {
@@ -4650,6 +4683,8 @@
       }
     },
     "helipad": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 16,
       "iconStrokeWidthPx": 0,
@@ -4672,6 +4707,7 @@
       }
     },
     "rail_crossing": {
+      "iconCollision": "layer",
       "iconVisible": true,
       "iconSizePx": 11,
       "iconStrokeWidthPx": 0,
@@ -4757,6 +4793,8 @@
       }
     },
     "motorway_junction": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -4799,6 +4837,7 @@
       }
     },
     "traffic_signals": {
+      "iconCollision": "layer",
       "iconVisible": true,
       "iconSizePx": 5,
       "iconStrokeWidthPx": 0,
@@ -4821,6 +4860,7 @@
       }
     },
     "crossing": {
+      "iconCollision": "layer",
       "iconVisible": true,
       "iconSizePx": 15,
       "iconStrokeWidthPx": 0,
@@ -4843,6 +4883,8 @@
       }
     },
     "highway_elevator": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -4864,6 +4906,8 @@
       }
     },
     "highway_ford": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -4885,6 +4929,8 @@
       }
     },
     "barrier_toll_booth": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 6,
       "iconStrokeWidthPx": 0,
@@ -4974,6 +5020,8 @@
       }
     },
     "fuel": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -4996,6 +5044,8 @@
       }
     },
     "charging_station": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5018,6 +5068,8 @@
       }
     },
     "parking_entrance": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 15,
       "iconStrokeWidthPx": 0,
@@ -5040,6 +5092,8 @@
       }
     },
     "car_wash": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -5061,6 +5115,8 @@
       }
     },
     "car_rental": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -5082,6 +5138,8 @@
       }
     },
     "vehicle_inspection": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -5103,6 +5161,8 @@
       }
     },
     "bicycle_parking": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5125,6 +5185,8 @@
       }
     },
     "bicycle_rental": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5147,6 +5209,8 @@
       }
     },
     "bicycle_repair_station": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5169,6 +5233,8 @@
       }
     },
     "clinic": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5191,6 +5257,8 @@
       }
     },
     "doctors": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5213,6 +5281,8 @@
       }
     },
     "dentist": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -5236,6 +5306,8 @@
       }
     },
     "pharmacy": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5258,6 +5330,8 @@
       }
     },
     "veterinary": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5280,6 +5354,8 @@
       }
     },
     "nursing_home": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconShape": "circle",
       "iconSizePx": 6,
@@ -5303,6 +5379,8 @@
       }
     },
     "social_facility": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -5324,6 +5402,8 @@
       }
     },
     "childcare": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconShape": "circle",
       "iconSizePx": 6,
@@ -5347,6 +5427,8 @@
       }
     },
     "police": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5369,6 +5451,8 @@
       }
     },
     "fire_station": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 80,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5391,6 +5475,8 @@
       }
     },
     "townhall": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5413,6 +5499,8 @@
       }
     },
     "courthouse": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5435,6 +5523,8 @@
       }
     },
     "community_centre": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5457,6 +5547,8 @@
       }
     },
     "library": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5500,6 +5592,8 @@
       }
     },
     "post_office": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5544,6 +5638,8 @@
       }
     },
     "bank": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5566,6 +5662,8 @@
       }
     },
     "atm": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5588,6 +5686,8 @@
       }
     },
     "parcel_locker": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -5611,6 +5711,8 @@
       }
     },
     "driving_school": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconShape": "circle",
       "iconSizePx": 6,
@@ -5634,6 +5736,8 @@
       }
     },
     "drinking_water": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5656,6 +5760,8 @@
       }
     },
     "toilets": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -5678,6 +5784,8 @@
       }
     },
     "public_bath": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -5699,6 +5807,8 @@
       }
     },
     "shower": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -5892,6 +6002,8 @@
       }
     },
     "restaurant": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -5915,6 +6027,8 @@
       }
     },
     "cafe": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -5938,6 +6052,8 @@
       }
     },
     "fast_food": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -5961,6 +6077,8 @@
       }
     },
     "food_court": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -5982,6 +6100,8 @@
       }
     },
     "bakery": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -6005,6 +6125,8 @@
       }
     },
     "ice_cream": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -6028,6 +6150,8 @@
       }
     },
     "bar": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 12,
@@ -6051,6 +6175,8 @@
       }
     },
     "pub": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 12,
@@ -6117,6 +6243,8 @@
       }
     },
     "department_store": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -6138,6 +6266,8 @@
       }
     },
     "supermarket": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6160,6 +6290,8 @@
       }
     },
     "convenience": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -6183,6 +6315,8 @@
       }
     },
     "clothes": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -6229,6 +6363,8 @@
       }
     },
     "books": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -6252,6 +6388,8 @@
       }
     },
     "bicycle": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconShape": "custom",
       "iconSizePx": 14,
@@ -6298,6 +6436,8 @@
       }
     },
     "hotel": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6320,6 +6460,8 @@
       }
     },
     "guest_house": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -6341,6 +6483,8 @@
       }
     },
     "hostel": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -6362,6 +6506,8 @@
       }
     },
     "motel": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 20,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -6383,6 +6529,8 @@
       }
     },
     "museum": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6405,6 +6553,8 @@
       }
     },
     "arts_centre": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6427,6 +6577,8 @@
       }
     },
     "cinema": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6449,6 +6601,8 @@
       }
     },
     "theatre": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6471,6 +6625,8 @@
       }
     },
     "attraction": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 15,
       "iconStrokeWidthPx": 0,
@@ -6493,6 +6649,8 @@
       }
     },
     "viewpoint": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6515,6 +6673,8 @@
       }
     },
     "information": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6537,6 +6697,8 @@
       }
     },
     "camp_site": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6559,6 +6721,8 @@
       }
     },
     "caravan_site": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6581,6 +6745,8 @@
       }
     },
     "picnic_site": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6603,6 +6769,8 @@
       }
     },
     "zoo": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 15,
       "iconStrokeWidthPx": 0,
@@ -6647,6 +6815,8 @@
       }
     },
     "place_of_worship": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 14,
       "iconStrokeWidthPx": 0,
@@ -6669,6 +6839,8 @@
       }
     },
     "castle": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -6690,6 +6862,8 @@
       }
     },
     "fort": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -6711,6 +6885,8 @@
       }
     },
     "manor": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -6732,6 +6908,8 @@
       }
     },
     "historic_city_gate": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 6,
       "iconStrokeWidthPx": 0,
@@ -6754,6 +6932,8 @@
       }
     },
     "historic_monument": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -6775,6 +6955,8 @@
       }
     },
     "historic_memorial": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": false,
       "iconSizePx": 0,
       "iconStrokeWidthPx": 0,
@@ -6882,6 +7064,8 @@
       }
     },
     "peak": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 8,
       "iconStrokeWidthPx": 0,
@@ -6904,6 +7088,8 @@
       }
     },
     "natural_volcano": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 8,
       "iconStrokeWidthPx": 0,
@@ -6926,6 +7112,8 @@
       }
     },
     "natural_saddle": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 8,
       "iconStrokeWidthPx": 0,
@@ -6948,6 +7136,8 @@
       }
     },
     "spring": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 12,
       "iconStrokeWidthPx": 0,
@@ -6970,6 +7160,8 @@
       }
     },
     "waterfall": {
+      "iconCollision": "cross",
+      "iconCollisionPriority": 50,
       "iconVisible": true,
       "iconSizePx": 12,
       "iconStrokeWidthPx": 0,

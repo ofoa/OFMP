@@ -181,7 +181,7 @@ import {
   connectRoads,
 } from './editor/model/model.js';
 import { drawing, exportSVG, esc, featureStyle, lineWidth, usesScreenWidth } from './editor/render/render.js';
-import { prepareCameraScene, updateRetainedScene, updateSVGContents, hasRenderedLabel, renderedLabels } from './editor/render/retained-scene.js';
+import { prepareCameraScene, updateRetainedScene, updateSVGContents, hasRenderedLabel, renderedLabels, hasSuppressedIcon } from './editor/render/retained-scene.js';
 import { CameraRenderer } from './editor/render/camera-client.js';
 import { sceneGestureOptions } from './editor/render/gesture-options.js';
 import { referenceMarkup, updateReferenceImage } from './editor/render/reference.js';
@@ -4021,7 +4021,7 @@ function hitFeature(q, preferSelected, smartCenterMode = 'all', selectedFirst = 
     if (f.extensions?.smartRoad?.enabled) return f === sameLayerSmartCentre ? f : null;
     if (f.geometry === 'point') {
       const point = project.nodes[f.nodes[0]];
-      return point && Math.hypot(point.x - q.x, point.y - q.y) < 14 / scale() ? f : null;
+      return point && Math.hypot(point.x - q.x, point.y - q.y) < 14 / scale() && !hasSuppressedIcon(scene, f.id) ? f : null;
     }
     if (f.geometry === 'polygon') {
       if (paintedAreaIcon === f.id) return f;
@@ -4043,7 +4043,7 @@ function hitFeature(q, preferSelected, smartCenterMode = 'all', selectedFirst = 
   for (const f of list) {
     if (f.geometry !== 'point' || paintClass(f,project,osmZoom(effectiveScale))!=='marker' || !editable(f) || !geometryPaintedAtZoom(project,f,osmZoom(effectiveScale))) continue;
     const point = project.nodes[f.nodes[0]];
-    if (point && Math.hypot(point.x - q.x, point.y - q.y) < 14 / scale()) return f;
+    if (point && Math.hypot(point.x - q.x, point.y - q.y) < 14 / scale() && !hasSuppressedIcon(scene, f.id)) return f;
   }
   // Area-owned icons share the marker overlay; their owning polygon may be
   // below a building even though the icon itself is visibly above it.
