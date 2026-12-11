@@ -116,6 +116,24 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     await wait();
     await fs.writeFile(path.join(output, 'road-category.png'), (await wc.capturePage(sidebarBounds)).toPNG());
 
+    const order = () => run("[...document.querySelectorAll('#layerList .layer[data-category]')].map(row => row.dataset.category)");
+    const layerPoint = (id, fraction) => run(`(() => {
+      const r = document.querySelector('#layerList [data-category="${id}"] .layer-name').getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height * ${fraction} };
+    })()`);
+    const first = await order();
+    const expected = [...first];
+    expected.splice(expected.indexOf('motorway'), 1);
+    expected.splice(expected.indexOf('primary') + 1, 0, 'motorway');
+    await input.drag(await layerPoint('motorway', .5), await layerPoint('primary', .85), { steps: 12 });
+    assert.deepEqual(await order(), expected, 'dragging a layer name uses the same within-category insertion order');
+    await run("document.querySelector('[data-layer-tab=\"__all__\"]').click()");
+    await wait();
+    await input.drag(await layerPoint('motorway', .5), await layerPoint('trunk', .15), { steps: 12 });
+    await run("document.querySelector('[data-layer-tab=\"路网\"]').click()");
+    await wait();
+    assert.deepEqual(await order(), first, 'dragging in All updates the same category order');
+
     const sidebar = await run(`(()=>{const e=document.getElementById('layerSearch');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
     await input.click(sidebar); await insertText('guo');
     assert.ok(await run(`document.querySelector('[data-category="label_country"]')`), 'sidebar pinyin search should show 国家');

@@ -67,12 +67,14 @@ export function installLayerReorder(list, getProject, edit) {
   let source = null,
     target = null,
     after = false,
+    nativeDrag = false,
     pointerDrag = null;
   const clear = () => {
     list
       .querySelectorAll('.reorder-source,.reorder-before,.reorder-after')
       .forEach((row) => row.classList.remove('reorder-source', 'reorder-before', 'reorder-after'));
     source = target = null;
+    nativeDrag = false;
   };
   list.addEventListener('pointerdown', (event) => {
     const row = event.target.closest('[draggable]');
@@ -82,9 +84,12 @@ export function installLayerReorder(list, getProject, edit) {
     const row = event.target.closest('[data-category]');
     if (!row || event.target.closest('input,button')) return event.preventDefault();
     source = row.dataset.category;
+    nativeDrag = true;
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', source);
-    requestAnimationFrame(() => row.classList.add('reorder-source'));
+    requestAnimationFrame(() => {
+      if (nativeDrag && source === row.dataset.category) row.classList.add('reorder-source');
+    });
   });
   list.addEventListener('dragover', (event) => {
     const row = event.target.closest('[data-category]');
@@ -167,5 +172,11 @@ export function installLayerReorder(list, getProject, edit) {
       });
     } else pointerClear();
   });
-  list.addEventListener('pointercancel', pointerClear);
+  list.addEventListener('pointercancel', (event) => {
+    if (event.pointerId !== pointerDrag?.pointerId) return;
+    // Chromium cancels the pointer stream when HTML dragging takes over.
+    // Keep the native drag source until drop or dragend.
+    if (nativeDrag) pointerDrag = null;
+    else pointerClear();
+  });
 }
