@@ -548,23 +548,25 @@ function structureEditContext(feature) {
 function roadCrossingContext(feature) {
   if (tileCache.sourceProject !== project || tileCache.sourceFeatures !== project.features ||
       !tileCache.sourceIndex || !tileCache.sourceChildrenOf) return null;
-  const roots = nodeWindow(project, feature).roots.filter(Boolean);
-  if (!roots.length) return null;
-  const box = {
-    x: Math.min(...roots.map((root) => root.x)) - 1,
-    y: Math.min(...roots.map((root) => root.y)) - 1,
-    x2: Math.max(...roots.map((root) => root.x2)) + 1,
-    y2: Math.max(...roots.map((root) => root.y2)) + 1,
-  };
   const added = project.features.slice(tileCache.sourceLength);
-  const candidates = [...new Set([
-    ...tileCache.sourceCandidates(box),
-    ...added.filter((item) => {
-      const bounds = tileCache.sourceBounds(project, item);
-      return bounds && bounds.x <= box.x2 && bounds.x2 >= box.x && bounds.y <= box.y2 && bounds.y2 >= box.y;
-    }),
-    feature,
-  ])];
+  const addedBounds = added.map(item => ({ item, bounds: tileCache.sourceBounds(project, item) }));
+  const candidatesFor = (path) => {
+    const roots = nodeWindow(project, path).roots.filter(Boolean);
+    if (!roots.length) return [];
+    const box = {
+      x: Math.min(...roots.map(root => root.x)) - 1,
+      y: Math.min(...roots.map(root => root.y)) - 1,
+      x2: Math.max(...roots.map(root => root.x2)) + 1,
+      y2: Math.max(...roots.map(root => root.y2)) + 1,
+    };
+    return [
+      ...tileCache.sourceCandidates(box),
+      ...addedBounds.filter(({ bounds }) =>
+        bounds && bounds.x <= box.x2 && bounds.x2 >= box.x && bounds.y <= box.y2 && bounds.y2 >= box.y)
+        .map(({ item }) => item),
+    ];
+  };
+  const candidates = [...new Set([...candidatesFor(feature), feature])];
   const children = [...new Set([
     ...(tileCache.sourceChildrenOf.get(feature.id) || []).map((id) => tileCache.sourceById.get(id)).filter(Boolean),
     ...added.filter((item) => item.extensions?.smartPart?.parent === feature.id),
@@ -572,6 +574,7 @@ function roadCrossingContext(feature) {
   const lookup = new Map([...candidates, ...children].map((item) => [item.id, item]));
   return {
     candidates,
+    candidatesFor,
     children,
     lookup: (id) => lookup.get(id) || tileCache.sourceById.get(id) || null,
     ownersOf: (id) => [...(tileCache.sourceNodeOwners.get(id) || [])]

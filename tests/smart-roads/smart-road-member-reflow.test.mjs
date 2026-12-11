@@ -28,6 +28,7 @@ import { atDistance, measure } from "../../src/editor/geometry/line-math.js";
 import { removeFeature, validateProject } from "../../src/editor/model/model.js";
 import { connectPaths } from "../../src/editor/geometry/connect-paths.js";
 import { smoothPreview, applySmoothing } from "../../src/editor/geometry/smooth-line.js";
+import { simplifyPreview, applySimplification } from "../../src/editor/geometry/simplify.js";
 
 globalThis.crypto ??= webcrypto;
 
@@ -210,6 +211,23 @@ test('local crossing candidates connect real carriageways without scanning unrel
   assert.ok(project.features.filter((feature) => members.includes(feature.id)).every((member) =>
     manualIntervals(project, member).length === 0), 'automatic crossing nodes are not manual geometry edits');
 });
+test('a short side street can cross an offset member outside the centreline query', () => {
+  const project = createProject();
+  const road = smartRoad(project, [{ x: 20, y: 100 }, { x: 200, y: 100 }]);
+  const scene = deriveSmartProject(project, 1);
+  const preview = scene.features.find(f => f.extensions?.smartPart?.parent === road.id &&
+    f.extensions.smartPart.band === 'forward');
+  const y = scene.nodes[preview.nodes[0]].y;
+  const crossing = addFeature(project, 'street', [{ x: 90, y: y - 1 }, { x: 90, y: y + 1 }]);
+  const result = connectSmartRoadCrossings(project, road, {
+    candidates: [road],
+    children: [],
+    candidatesFor: member => member.nodes.some(id => Math.abs(project.nodes[id].y - y) < 1e-6) ? [crossing] : [],
+  });
+  assert.equal(crossing.nodes.length, 3);
+  assert.ok(project.features.some(f => result.includes(f.id) &&
+    f.nodes.some(id => project.nodes[id].crossingPeers?.some(peer => peer.road === crossing.id))));
+});
 test('repeated median edits do not accumulate automatic member crossing nodes', () => {
   const project = createProject();
   const road = smartRoad(project, [{ x: 0, y: 0 }, { x: 100, y: 0 }]);
@@ -227,6 +245,30 @@ test('repeated median edits do not accumulate automatic member crossing nodes', 
   assert.ok(physical().every((feature) => manualIntervals(project, feature).length === 0));
   validateProject(project);
 });
+test('crossing at an existing inherited vertex cleans up its obsolete peer without replacing the vertex', () => {
+  const project = createProject();
+  const road = smartRoad(project, [{ x: 20, y: 100 }, { x: 120, y: 100 }, { x: 220, y: 100 }]);
+  const member = forwardMember(project, road);
+  const vertex = member.nodes.find(id => project.nodes[id].x === 120);
+  assert.ok(vertex);
+  const crossing = addFeature(project, 'street', [{ x: 120, y: 50 }, { x: 120, y: 170 }]);
+  connectSmartRoadCrossings(project, road);
+  const obsolete = crossing.nodes.find(id => project.nodes[id].y === project.nodes[vertex].y);
+  assert.ok(obsolete);
+  assert.equal(project.nodes[vertex].generatedBy, undefined);
+  connectSmartRoadCrossings(project, road);
+  assert.ok(project.nodes[vertex].crossingPeers?.some(peer => peer.node === obsolete));
+  const reopened = validateProject(JSON.parse(JSON.stringify(project)));
+  assert.ok(reopened.nodes[vertex].crossingPeers?.some(peer => peer.node === obsolete));
+
+  for (const id of road.nodes) project.nodes[id].y += 25;
+  reflowSmartRoadMembers(project, road);
+  connectSmartRoadCrossings(project, road);
+  assert.ok(member.nodes.includes(vertex));
+  assert.ok(!crossing.nodes.includes(obsolete));
+  assert.equal(crossing.nodes.length, 4, 'only the two crossings at the new position remain');
+});
+
 test('obsolete member crossing keeps the independent coincident nodes of other roads', () => {
   const project = createProject();
   const road = smartRoad(project, [{ x: 0, y: 0 }, { x: 100, y: 0 }]);
@@ -791,6 +833,48 @@ test('reversing a physical member survives later smart-road reflow', () => {
     expectedMemberPath(project, road, member.extensions.smartPart).map(({ x, y }) => ({ x, y })),
   );
   assert.equal(member.extensions.smartPart.sourceReversed, true);
+});
+
+for (const operation of ['smooth', 'simplify']) for (const joined of [false, true])
+test(`${operation} restores ordinary crossings on ${joined ? 'joined' : 'unjoined'} smart-road members`, () => {
+  const project = createProject();
+  const road = smartRoad(project, [
+    { x: 110, y: 40 }, { x: 135, y: 40 }, { x: 210, y: 85 }, { x: 285, y: 40 }, { x: 310, y: 40 },
+  ]);
+  const lead = joined && smartRoad(project, [{ x: 20, y: 40 }, { x: 110, y: 40 }]);
+  let member = forwardMember(project, road);
+  if (joined) {
+    const preceding = forwardMember(project, lead);
+    member = connectPaths(project, preceding, member, preceding.nodes.at(-1), member.nodes[0]);
+    assert.equal(member.extensions.smartPart.parent, lead.id);
+    assert.ok(member.extensions.additionalSmartParts?.some(part => part.parent === road.id));
+  }
+  const other = addFeature(project, 'street', operation === 'simplify'
+    ? [{ x: 195, y: 10 }, { x: 195, y: 70 }]
+    : [{ x: 195, y: 10 }, { x: 195, y: 140 }]);
+  if (operation === 'simplify') {
+    const preview = simplifyPreview(project, [road.id], 50);
+    assert.ok(preview.after < preview.before);
+    applySimplification(project, preview);
+  } else {
+    const preview = smoothPreview(project, [road.id], 12);
+    assert.ok(preview.bends);
+    const applied = applySmoothing(project, preview, { connectCrossings: !joined });
+    if (joined)
+      applySimplification(project, simplifyPreview(project, [road.id], 0.2), { recheckRoads: applied.smartRoads });
+  }
+  const crossings = (feature) => feature.nodes.map(id => project.nodes[id])
+    .filter(node => node.generatedBy === 'road-crossing');
+  const first = crossings(member).find(node => node.crossingPeers?.some(peer => peer.road === other.id));
+  assert.ok(first, 'the member receives a normal crossing tied to the other road');
+  assert.equal(crossings(road).length, 0);
+  assert.ok(other.nodes.includes(first.crossingPeers.find(peer => peer.road === other.id).node));
+  const oldY = first.y;
+  for (const id of road.nodes) project.nodes[id].y += 12;
+  reflowSmartRoadMembers(project, road);
+  connectSmartRoadCrossings(project, road);
+  assert.ok(crossings(member).some(node => Math.abs(node.y - oldY - 12) < 1e-5));
+  assert.ok(other.nodes.length > 2);
 });
 
 test('smart-road crossings affect physical members but never editing centrelines', () => {

@@ -3,6 +3,7 @@ import { allNodes, clearUnusedNodes } from './rings.js';
 import { ringCrossings,validArea } from './topology.js';
 import { eulerEnd } from './engineering-connector.js';
 import { reflowSmartRoadMembers, syncSmartRoadTopology } from '../../smart-roads/model/member-reflow.js';
+import { connectSmartRoadCrossings } from '../../smart-roads/model/smart-topology.js';
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const dot = (a, b) => a.x * b.x + a.y * b.y;
@@ -372,8 +373,9 @@ export function smoothPreview(project, ids, tolerance, nodeSelections = null) {
   return { features, before, after, bends };
 }
 
-export function applySmoothing(project, preview) {
+export function applySmoothing(project, preview, { connectCrossings = true } = {}) {
   const selected = {};
+  const smartRoads = [];
   for (const item of preview.features) {
     const feature = project.features.find((candidate) => candidate.id === item.id);
     if (!feature) throw Error('所选对象已不存在');
@@ -398,11 +400,15 @@ export function applySmoothing(project, preview) {
   }
   for (const item of preview.features) {
     const feature = project.features.find((candidate) => candidate.id === item.id);
-    if (feature?.extensions?.smartRoad?.enabled)
+    if (feature?.extensions?.smartRoad?.enabled) {
       reflowSmartRoadMembers(project, feature);
+      smartRoads.push(feature);
+    }
     if (feature?.extensions?.smartPart?.materialized)
       syncSmartRoadTopology(project, feature);
   }
+  if (connectCrossings) for (const feature of smartRoads)
+    connectSmartRoadCrossings(project, feature, null, { preserveSmartPeers: true });
   clearUnusedNodes(project);
-  return { selected };
+  return { selected, smartRoads };
 }

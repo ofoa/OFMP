@@ -374,7 +374,7 @@ export function mergeSmartRoadsAtNodes(project, first, second, nodeA, nodeB) {
 // crossing node into the untouched physical members of every affected smart
 // road. Keeping this transaction outside the renderer prevents a repaint or
 // click from changing topology.
-export function connectSmartRoadCrossings(project, feature, context = null) {
+export function connectSmartRoadCrossings(project, feature, context = null, options) {
   if (!feature) return [];
   const local = context?.candidates
     ? {
@@ -384,7 +384,7 @@ export function connectSmartRoadCrossings(project, feature, context = null) {
       }
     : project;
   if (!feature.extensions?.smartRoad?.enabled) {
-    connectRoads(project, feature, roadConnectionIndex(local), context?.ownersOf);
+    connectRoads(project, feature, roadConnectionIndex(local), options);
     return [feature.id];
   }
   feature.extensions.smartEndTargets ??= {};
@@ -404,12 +404,16 @@ export function connectSmartRoadCrossings(project, feature, context = null) {
   const materialized = generated.map((child) => detachRoadPart(project, scene, child, context)).filter(Boolean);
   const members = (
     context?.candidates ? [...new Set([...(context.children || []), ...materialized])] : project.features
-  ).filter((item) => {
-    const part = persistentSmartPart(item);
-    return part?.parent === feature.id && ['main', 'side', 'path'].includes(part.role);
-  });
-  const indexed = context?.candidates ? { ...local, features: [...new Set([...local.features, ...members])] } : project;
+  ).filter((item) => persistentSmartPart(item) && smartMemberParts(item).some(
+    part => part.parent === feature.id && ['main', 'side', 'path'].includes(part.role),
+  ));
+  // Offset carriageways can cross short paths that never approach the
+  // editing centreline. Query again using the actual member geometry.
+  const nearby = context?.candidatesFor ? members.flatMap(context.candidatesFor) : [];
+  const indexed = context?.candidates
+    ? { ...local, features: [...new Set([...local.features, ...members, ...nearby])] }
+    : project;
   const index = roadConnectionIndex(indexed);
-  for (const member of members) connectRoads(project, member, index, context?.ownersOf);
+  for (const member of members) connectRoads(project, member, index, options);
   return members.map((member) => member.id);
 }

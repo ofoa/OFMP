@@ -3,6 +3,7 @@ export { simplifyChain, simplifyPolylinePoints } from './simplify-kernel.js';
 import { rings, allNodes, ringPoints, clearUnusedNodes } from './rings.js';
 import { validArea, ringCrossings } from './topology.js';
 import { reflowSmartRoadMembers, syncSmartRoadTopology } from '../../smart-roads/model/member-reflow.js';
+import { connectSmartRoadCrossings } from '../../smart-roads/model/smart-topology.js';
 function selectedRanges(ids, selection) {
   const chosen = new Set(selection || []), ranges = [];
   let start = -1;
@@ -118,11 +119,15 @@ export function simplifyPreview(p, ids, tolerance, nodeSelections = null) {
   if (!result.length) throw Error('请选择需要简化的线或面');
   return { features: result, before, after, protectedCount: protectedIds.size };
 }
-export function applySimplification(p, preview) {
+export function applySimplification(p, preview, { recheckRoads = [] } = {}) {
   const selected = {};
+  const smartRoads = new Set(recheckRoads);
   for (const item of preview.features) {
     const f = p.features.find((f) => f.id === item.id);
     if (!f) throw Error('所选对象已不存在');
+    if (f.extensions?.smartRoad?.enabled &&
+        (f.nodes.length !== item.nodes.length || f.nodes.some((id, i) => id !== item.nodes[i])))
+      smartRoads.add(f);
     f.nodes = [...item.nodes];
     if (f.geometry === 'polygon') f.holes = item.holes.map((r) => [...r]);
     if (item.selectedNodes?.length) selected[item.id] = item.selectedNodes.filter((id) => allNodes(f).includes(id));
@@ -132,6 +137,7 @@ export function applySimplification(p, preview) {
     if (source?.extensions?.smartRoad?.enabled) reflowSmartRoadMembers(p, source);
     if (source?.extensions?.smartPart?.materialized) syncSmartRoadTopology(p, source);
   }
+  for (const source of smartRoads) connectSmartRoadCrossings(p, source, null, { preserveSmartPeers: true });
   clearUnusedNodes(p);
   return { selected };
 }

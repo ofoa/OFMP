@@ -674,7 +674,7 @@ export function roadConnectionIndex(p) {
   return new FeatureSpatialIndex(p, p.features.filter(eligibleGroundRoadPath));
 }
 
-export function connectRoads(p, f, sharedIndex = null) {
+export function connectRoads(p, f, sharedIndex = null, { preserveSmartPeers = false } = {}) {
   if (!eligibleGroundRoadPath(f)) return;
   const additions = new Map(), links = [], index = sharedIndex || roadConnectionIndex(p);
   const structuredAt = (line, segment, t) => (line.spans || []).some((span) => {
@@ -683,7 +683,8 @@ export function connectRoads(p, f, sharedIndex = null) {
       segment + t > Math.min(a, b) + 1e-7 && segment + t < Math.max(a, b) - 1e-7;
   });
   const push = (feature, segment, t, point, owner) => {
-    if (t <= 1e-7 || t >= 1 - 1e-7) return;
+    if (t <= 1e-7) return feature.nodes[segment];
+    if (t >= 1 - 1e-7) return feature.nodes[segment + 1];
     if (!additions.has(feature)) additions.set(feature, new Map());
     const edges = additions.get(feature);
     if (!edges.has(segment)) edges.set(segment, []);
@@ -703,9 +704,21 @@ export function connectRoads(p, f, sharedIndex = null) {
       if (f !== g && f.extensions?.smartPart?.parent && f.extensions.smartPart.parent === g.extensions?.smartPart?.parent) continue;
       const q = intersection(a, b, c, d);
       if (!q || structuredAt(f, i - 1, q.t) || structuredAt(g, j, q.u)) continue;
-      const member = smartMemberParts(f).length ? f : smartMemberParts(g).length ? g : null;
-      const own = push(f, i - 1, q.t, q, member?.id || f.id), other = push(g, j, q.u, q, member?.id || f.id);
-      if (member && own && other) links.push(member === f ? [own, other, g.id] : [other, own, f.id]);
+      const otherIsMember = smartMemberParts(g).length > 0;
+      const member = smartMemberParts(f).length ? f : otherIsMember ? g : null;
+      const own = push(f, i - 1, q.t, q, member?.id || f.id);
+      // Rebuilding one family must not edit another family's saved paths.
+      const other = preserveSmartPeers && otherIsMember ? null : push(g, j, q.u, q, member?.id || f.id);
+      if (member && own && other) {
+        const [node, peer, road] = member === f ? [own, other, g.id] : [other, own, f.id];
+        const alignedEndpoint = (node === member.nodes[0] || node === member.nodes.at(-1)) &&
+          smartMemberParts(member).some(part => {
+            const source = p.features.find(feature => feature.id === part.parent);
+            return Object.values(source?.extensions?.smartEndTargets || {}).some(target => target.targetId === road);
+          });
+        if (!alignedEndpoint && p.nodes[peer]?.generatedBy === 'road-crossing' && p.nodes[peer].generatedFor === member.id)
+          links.push([node, peer, road]);
+      }
     }
   }
   for (const [feature, edges] of additions) {

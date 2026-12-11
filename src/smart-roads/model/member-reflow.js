@@ -136,24 +136,28 @@ export function syncSmartRoadTopology(project, changedFeature = null) {
 // corner and can create the triangular fold shown by users. Reconcile the
 // whole inherited path while reusing node IDs, so topology and selection stay
 // stable and no coincident replacement path is created.
-function removeAbandonedCrossing(project, id, child, nodeOwners, lookup) {
-  if (project.nodes[id]?.generatedBy !== 'road-crossing') return;
-  if (project.nodes[id]?.generatedFor !== (child._smartMemberOwner || child).id) return;
+function removeCrossingPeers(project, peers, child, lookup, changed) {
   const source = child._smartMemberOwner || child;
-  const peers = project.nodes[id].crossingPeers;
-  if (peers) {
-    for (const peer of peers) {
-      const road = lookup?.(peer.road) || project.features.find(f => f.id === peer.road);
-      if (road && project.nodes[peer.node]?.generatedFor === source.id)
-        removeCollinearCrossing(project, peer.node, road, child);
-    }
+  for (const peer of peers) {
+    if (peer.endpoint || project.nodes[peer.node]?.generatedFor !== source.id) continue;
+    const road = lookup?.(peer.road) || project.features.find(f => f.id === peer.road);
+    if (road && removeCollinearCrossing(project, peer.node, road, child)) changed?.add(road.id);
+  }
+}
+
+function removeAbandonedCrossing(project, id, child, nodeOwners, lookup, changed) {
+  const point = project.nodes[id], source = child._smartMemberOwner || child;
+  if (point?.crossingPeers) {
+    removeCrossingPeers(project, point.crossingPeers, child, lookup, changed);
     return;
   }
+  if (point?.generatedBy !== 'road-crossing' || point.generatedFor !== source.id) return;
   const owners = nodeOwners
     ? [...(nodeOwners.get(id) || [])].map((ownerId) => lookup?.(ownerId) || project.features.find((f) => f.id === ownerId))
     : project.features.filter((feature) => feature.nodes?.includes(id));
   const remaining = owners.filter((feature) => feature && feature !== source && feature.nodes?.includes(id));
-  if (remaining.length === 1) removeCollinearCrossing(project, id, remaining[0], child);
+  if (remaining.length === 1 && removeCollinearCrossing(project, id, remaining[0], child))
+    changed?.add(remaining[0].id);
 }
 
 function removeCollinearCrossing(project, id, road, child) {
@@ -177,6 +181,7 @@ function removeCollinearCrossing(project, id, road, child) {
   )
     return;
   road.nodes.splice(at, 1);
+  return true;
 }
 
 function reconcileInheritedPath(
@@ -317,12 +322,17 @@ function reconcileInheritedPath(
     if (!id) id = crypto.randomUUID();
     used.add(id);
     const peers = endpointPeers.get(anchorId);
+    const crossings = previous?.crossingPeers?.filter(peer => !peer.endpoint);
+    const moved = previous && Math.hypot(previous.x - point.x, previous.y - point.y) > EPSILON;
+    if (crossings?.length && moved) removeCrossingPeers(project, crossings, child, lookup, changed);
+    const retainedPeers = !moved && crossings?.length ? [...(peers || []), ...crossings] : peers;
     project.nodes[id] = {
       ...(peers ? previous : {}),
       x: point.x,
       y: point.y,
       ...(boundaryNodes.has(anchorId) && !point.sourceLinkId ? { generatedBy: 'structure-boundary' } : {}),
     };
+    if (retainedPeers?.length) project.nodes[id].crossingPeers = retainedPeers;
     if (peers) for (const peer of peers) {
       const endpoint = project.nodes[peer.node];
       if (endpoint.x === point.x && endpoint.y === point.y) continue;
@@ -349,7 +359,7 @@ function reconcileInheritedPath(
   part.baseline = baseline;
   const unused = oldNodes.filter((id) => !used.has(id));
   if (unused.length) {
-    for (const id of unused) removeAbandonedCrossing(project, id, child, nodeOwners, lookup);
+    for (const id of unused) removeAbandonedCrossing(project, id, child, nodeOwners, lookup, changed);
     // An optional gesture index predates inserted crossings. Never delete a
     // node based on that stale index while a current path still references it.
     for (const id of unused) {

@@ -772,17 +772,18 @@ export function installAdvanced(api) {
         if (!result.bends) return false;
         return api.edit(() => {
           materializeSVG(project, ids);
-          const applied = applySmoothing(project, result);
+          const autoSimplify = $('smoothAutoSimplify').checked;
+          const applied = applySmoothing(project, result, { connectCrossings: !autoSimplify });
           (project.extensions.display ??= {}).smoothTolerance = values.smoothTolerance;
           // The simplifier must consume the newly sampled curve and its new
           // selected node IDs, exactly as H H G G would. Original node IDs no
           // longer describe the local span after fitting a bend.
           let selection = applied.selected;
-          if ($('smoothAutoSimplify').checked) {
+          if (autoSimplify) {
             const tolerance = simplifyTolerance(project);
             const simplified = simplifyPreview(project, ids, tolerance,
               nodeSelections ? applied.selected : null);
-            selection = applySimplification(project, simplified).selected;
+            selection = applySimplification(project, simplified, { recheckRoads: applied.smartRoads }).selected;
           }
           if (nodeSelection?.featureId)
             api.setNodeSelection?.(nodeSelection.featureId, selection?.[nodeSelection.featureId] || []);
