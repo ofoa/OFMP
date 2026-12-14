@@ -1,6 +1,7 @@
 import { osmZoom } from '../state/settings.js';
 import { displayZoomOverride } from '../state/display-zoom.js';
 import { areaIconArea } from './area-icon.js';
+import { renderFields } from './entry.js';
 const plans = new WeakMap(),
   FACTOR = 156543.033928;
 
@@ -48,21 +49,22 @@ export function styleLayoutScale(project, scale, layoutScale = scale, revision =
         areaThresholds.get(id).add(Number(range.style.areaIcon.minAreaPx));
       }
     for (const feature of project.features || []) {
-      number(starts, feature.display?.minZoom);
-      number(ends, feature.display?.maxZoom);
-      text(feature.label);
-      text(feature.style?.label);
-      ranges(feature.styleRanges);
-      const layerIcon = project.styles?.[feature.category]?.areaIcon, objectIcon = feature.style?.areaIcon;
+      const render = renderFields(project, feature);
+      number(starts, render.display?.minZoom);
+      number(ends, render.display?.maxZoom);
+      text(render.label);
+      text(render.style?.label);
+      ranges(render.styleRanges);
+      const layerIcon = project.styles?.[feature.category]?.areaIcon, objectIcon = render.style?.areaIcon;
       marker(objectIcon);
       if (feature.geometry !== 'polygon') continue;
       const layerThresholds = areaThresholds.get(feature.category);
-      if (!layerThresholds && !(layerIcon?.minAreaPx > 0) && !(objectIcon?.minAreaPx > 0) && !feature.styleRanges?.length)
+      if (!layerThresholds && !(layerIcon?.minAreaPx > 0) && !(objectIcon?.minAreaPx > 0) && !render.styleRanges?.length)
         continue;
       const thresholds = new Set(layerThresholds);
       if (layerIcon?.minAreaPx > 0) thresholds.add(Number(layerIcon.minAreaPx));
       if (objectIcon?.minAreaPx > 0) thresholds.add(Number(objectIcon.minAreaPx));
-      for (const range of feature.styleRanges || []) {
+      for (const range of render.styleRanges || []) {
         const threshold = Number(range.style?.areaIcon?.minAreaPx);
         if (threshold > 0) thresholds.add(threshold);
       }

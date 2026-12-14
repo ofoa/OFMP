@@ -43,7 +43,7 @@ export function layerMarkup(p, {
     if (!list.length && !emptyVector) return '';
     const matches = list.filter((c) => matchesLayerSearch(c, term, config));
     if (!matches.length && !emptyVector) return '';
-    const expandable = browseAll && !term && group !== '矢量对象';
+    const expandable = browseAll && !term && group !== '矢量对象' && group !== '关系';
     const isExpanded = expanded.has(group);
     const display = expandable && !isExpanded
       ? matches.filter(({ id }) => favorites.has(id) || id === active)

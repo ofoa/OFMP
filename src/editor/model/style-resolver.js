@@ -3,6 +3,7 @@ import { isRoad, isRail } from './catalog.js';
 import { isTextFeature } from './catalog.js';
 import { withSettingsCache, baseMinimumZoom, defaultPriority } from '../state/settings.js';
 import { displayZoomOverride } from '../state/display-zoom.js';
+import { renderFields } from '../render/entry.js';
 import { withProjectCatalog, isCustomObjectCategory } from './project-catalog.js';
 import { defaultIconCollision, defaultIconCollisionPriority } from './style-resource.js';
 
@@ -398,9 +399,10 @@ function rangePaint(ranges, baseStyle, zoom) {
 
 export function resolvedStyle(project, feature, zoom = null) {
   if (zoom != null) zoom = displayZoomOverride() ?? zoom;
-  return cachedResolution(project, feature, zoom, 'paint', () => computeResolvedStyle(project, feature, zoom));
+  return cachedResolution(project, feature, zoom, 'paint', () =>
+    computeResolvedStyle(project, renderFields(project, feature), zoom));
 }
-function applyTextureVisibility(style, zoom) {
+export function applyTextureVisibility(style, zoom) {
   if (!Number.isFinite(zoom)) return style;
   const texture = style.fillPattern;
   if (texture && (zoom < (texture.minZoom ?? 0) || zoom > (texture.maxZoom ?? Infinity)))
@@ -540,7 +542,8 @@ function computeResolvedStyle(project, feature, zoom = null) {
 // priority. Custom objects continue to own their complete appearance.
 export function resolvedTextStyle(project, feature, zoom = null) {
   if (zoom != null) zoom = displayZoomOverride() ?? zoom;
-  return cachedResolution(project, feature, zoom, 'text', () => computeResolvedTextStyle(project, feature, zoom));
+  return cachedResolution(project, feature, zoom, 'text', () =>
+    computeResolvedTextStyle(project, renderFields(project, feature), zoom));
 }
 function computeResolvedTextStyle(project, feature, zoom = null) {
   if (ownsObjectStyle(feature)) {

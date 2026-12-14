@@ -119,7 +119,7 @@ export const BASE_CATEGORIES = [
   {id: "runway", name: "跑道", group: "路网", geometry: "line", order: 81, osm: {aeroway: "runway"}},
   {id: "taxiway", name: "滑行道", group: "路网", geometry: "line", order: 82, osm: {aeroway: "taxiway"}},
 
-  {id: "rail", name: "干线铁路", geometry: "line", group: "交通路线", order: 35, osm: {railway: "rail", usage:"main"}},
+  {id: "rail", name: "铁路", geometry: "line", group: "交通路线", order: 35, osm: {railway: "rail"}},
   {id: "rail_highspeed", name: "高速铁路", geometry: "line", group: "交通路线", order: 35, osm: {railway: "rail", highspeed: "yes"}},
   {id: "rail_branch", name: "支线铁路", geometry: "line", group: "交通路线", order: 35, osm: {railway: "rail", usage: "branch"}},
   {id: "rail_industrial", name: "工业铁路", geometry: "line", group: "交通路线", order: 35, osm: {railway: "rail", usage: "industrial"}},
@@ -153,7 +153,7 @@ export const BASE_CATEGORIES = [
   {id: "drain", name: "排水渠", group: "水系", geometry: "line", order: 12, osm: {waterway: "drain"}},
   {id: "ditch", name: "沟渠", group: "水系", geometry: "line", order: 12, osm: {waterway: "ditch"}},
 
-  {id: "building", name: "建筑", osm: {building: "yes"}, group: "建筑", geometry: "polygon", order: 45},
+  {id: "building", name: "建筑", osm: {building: "*"}, group: "建筑", geometry: "polygon", order: 45},
   {id: "house", name: "独立住宅", osm: {building: "house"}, group: "建筑", geometry: "polygon", order: 45},
   {id: "apartments", name: "公寓", osm: {building: "apartments"}, group: "建筑", geometry: "polygon", order: 45},
   {id: "building_commercial", name: "商业建筑", osm: {building: "commercial"}, group: "建筑", geometry: "polygon", order: 45},
@@ -171,7 +171,7 @@ export const BASE_CATEGORIES = [
   {id: "building_museum", name: "博物馆", osm: {building: "museum"}, group: "建筑", geometry: "polygon", order: 45},
   {id: "building_transportation", name: "交通建筑", osm: {building: "transportation"}, group: "建筑", geometry: "polygon", order: 45},
   {id: "building_train_station", name: "铁路站房", osm: {building: "train_station"}, group: "建筑", geometry: "polygon", order: 48},
-  {id: "airport_terminal", name: "航站楼", osm: {aeroway: "terminal", building: "yes"}, group: "建筑", geometry: "polygon", order: 49},
+  {id: "airport_terminal", name: "航站楼", osm: {aeroway: "terminal"}, group: "建筑", geometry: "polygon", order: 49},
   {id: "building_fire_station", name: "消防站", osm: {building: "fire_station"}, group: "建筑", geometry: "polygon", order: 45},
   {id: "building_sports_hall", name: "体育馆", osm: {building: "sports_hall"}, group: "建筑", geometry: "polygon", order: 45},
   {id: "building_parking", name: "停车楼", osm: {building: "parking"}, group: "建筑", geometry: "polygon", order: 45},
@@ -186,10 +186,10 @@ export const BASE_CATEGORIES = [
   {id: "bridge_area", name: "独立桥梁面", osm: {man_made: "bridge"}, group: "建筑", geometry: "polygon", order: 46},
   {id: "platform_area", name: "站台", osm: {railway: "platform"}, group: "建筑", geometry: "polygon", order: 47},
 
-  {id: "residential", name: "住宅用地", group: "用地", geometry: "polygon", order: 10},
+  {id: "residential", name: "住宅用地", osm: {landuse: "residential"}, group: "用地", geometry: "polygon", order: 10},
   {id: "commercial", name: "商业用地", osm: {landuse: "commercial"}, group: "用地", geometry: "polygon", order: 10},
   {id: "retail", name: "零售用地", osm: {landuse: "retail"}, group: "用地", geometry: "polygon", order: 10},
-  {id: "industrial", name: "工业用地", group: "用地", geometry: "polygon", order: 10},
+  {id: "industrial", name: "工业用地", osm: {landuse: "industrial"}, group: "用地", geometry: "polygon", order: 10},
   {id: "hospital_area", name: "医院", osm: {amenity: "hospital"}, group: "用地", geometry: "polygon", order: 10},
   {id: "university", name: "大学", osm: {amenity: "university"}, group: "用地", geometry: "polygon", order: 10},
   {id: "education", name: "学校", osm: {amenity:"school"}, group: "用地", geometry: "polygon", order: 10},
@@ -206,7 +206,7 @@ export const BASE_CATEGORIES = [
   {id: "storage", name: "储存用地", osm: {landuse: "storage"}, group: "用地", geometry: "polygon", order: 10},
   {id: "garages", name: "车库用地", osm: {landuse: "garages"}, group: "用地", geometry: "polygon", order: 10},
 
-  {id: "park", name: "绿地", group: "用地", geometry: "polygon", order: 10},
+  {id: "park", name: "绿地", osm: {leisure: "park"}, group: "用地", geometry: "polygon", order: 10},
   {id: "plaza", name: "广场", osm: {highway: "pedestrian", area: "yes"}, group: "用地", geometry: "polygon", order: 11},
   {id: "garden", name: "花园", osm: {leisure: "garden"}, group: "用地", geometry: "polygon", order: 10},
   {id: "playground", name: "游乐场", osm: {leisure: "playground"}, group: "用地", geometry: "polygon", order: 10},
@@ -447,6 +447,9 @@ export const BASE_CATEGORIES = [
   {id: "custom_line", name: "自定义线", geometry: "line", group: "自定义", order: 50, osm: {}},
   {id: "custom_polygon", name: "自定义面", geometry: "polygon", group: "自定义", order: 50, osm: {}},
   {id: "custom_text", name: "自定义文本", type: "text", geometry: "point", group: "自定义", order: 80, osm: {}},
+  // Geometry of a multipolygon outer/inner member. It has no paint of its own:
+  // the relation draws the area and members are edited through it.
+  {id: "relation_part", name: "复合面成员", geometry: "line", group: "关系", order: 99, osm: {}},
 
   {id: "svg_path", name: "SVG 路径", group: "矢量对象", geometry: "line", order: 1},
   {id: "svg_text", group: "矢量对象", name: "SVG 文字", geometry: "point", order: 1},

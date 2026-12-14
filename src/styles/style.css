@@ -556,6 +556,11 @@ dialog .primary {
   pointer-events: none;
   z-index: 5;
 }
+.active-layer-badge.mixed {
+  border-color: #fff;
+  background: transparent;
+  color: #fff;
+}
 
 html[data-locale='en'] dialog#projectSettings {
   width: min(760px, 92vw);

@@ -8,6 +8,7 @@ import { projectCoordinate, geographicCoordinate } from "../../src/planet/coordi
 import { reprojectProject, nodeGeographic } from "../../src/planet/reproject.js";
 import { extendPath, addBridgeSpan } from "../../src/editor/geometry/bridges.js";
 import { setLineOverlap } from "../../src/editor/model/line-overlaps.js";
+import { propertyView } from "../../src/editor/model/properties.js";
 import { drawing } from "../../src/editor/render/render.js";
 import { nodeWindow, updateNodeWindows } from "../../src/editor/geometry/node-window.js";
 import { selectionMarkup } from "../../src/editor/render/geometry-preview.js";
@@ -216,17 +217,17 @@ test('new ramp roads default to one way without changing ordinary roads', () => 
   const p = createProject();
   for (const category of ['motorway_link', 'trunk_link', 'primary_link', 'secondary_link'])
     assert.equal(
-      addFeature(p, category, [
+      propertyView(addFeature(p, category, [
         { x: 0, y: 0 },
         { x: 10, y: 10 },
-      ]).properties.oneway,
+      ])).oneway,
       'yes',
     );
   assert.equal(
-    addFeature(p, 'primary', [
+    propertyView(addFeature(p, 'primary', [
       { x: 0, y: 0 },
       { x: 10, y: 10 },
-    ]).properties.oneway,
+    ])).oneway,
     'no',
   );
 });

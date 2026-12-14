@@ -6,6 +6,8 @@ import { crossSection } from '../geometry/cross-section.js';
 import { offsetPath } from '../geometry/offset-path.js';
 import { roadProfile } from '../model/profile.js';
 import { smartBandProperties } from '../model/member-properties.js';
+import { osmTagObject, runtimeOsmTags } from '../../editor/entities/tag-keys.js';
+import { detachFeature } from '../../editor/model/detach.js';
 import { applyRoadProfile } from '../model/profile.js';
 import { partIntervals } from '../model/part-overrides.js';
 import { isPersistentSmartMember, legacyDetachedPart, smartMemberPart, smartMemberParts } from '../model/smart-member.js';
@@ -17,6 +19,19 @@ const cache = new WeakMap();
 const previews = new WeakMap();
 const junctionPreviews = new WeakMap();
 const EPSILON = 1e-7;
+
+// Per-band semantics live in the derived properties view. Copy the ones that
+// are OSM tags into the derived tags too, so every accessor can read a derived
+// feature through the same typed `read()` entry as a stored feature.
+const DERIVED_TAG_KEYS = [
+  'oneway', 'lanes', 'driving_side', 'ref', 'access', 'motorroad', 'indoor', 'location',
+];
+const derivedSemanticTags = (properties) =>
+  Object.fromEntries(
+    DERIVED_TAG_KEYS
+      .filter((key) => properties[key] != null && properties[key] !== '')
+      .map((key) => [key, properties[key]]),
+  );
 
 function safePoints(project, feature) {
   return (feature.nodes || [])
@@ -254,6 +269,7 @@ function generateBand(scene, project, feature, band, bands) {
         if (points.length < 2) return [];
         const id = derivedId(feature, band, `${rangeIndex}-${visibleIndex}-${segmentIndex}`);
         const nodes = generatedNodes(scene, id, points);
+        const derivedProperties = smartBandProperties(feature, band);
         return [
           {
             ...feature,
@@ -270,8 +286,13 @@ function generateBand(scene, project, feature, band, bands) {
               widthM: width,
               ...(override.color !== undefined ? { color: override.color } : band.color ? { color: band.color } : {}),
             },
-            properties: smartBandProperties(feature, band),
-            tags: band.role === 'main' && !override.category ? feature.tags : { ...category(categoryId).osm },
+            properties: derivedProperties,
+            tags: runtimeOsmTags({
+              ...(band.role === 'main' && !override.category
+                ? osmTagObject(feature.tags)
+                : category(categoryId).osm),
+              ...derivedSemanticTags(derivedProperties),
+            }),
             spans: inheritsStructureSpans ? sourceSpans(feature, nodes, segment, path, scene) : [],
             extensions: {
               smartPart: {
@@ -377,7 +398,11 @@ function sourceWithPreview(project) {
   const junction = junctionPreviews.get(previewSource);
   if (!road?.size && !junction) return project;
   const affected=new Set(road?.keys()||[]);
-  const features=project.features.map(feature=>affected.has(feature.id)||smartMemberParts(feature).some(part=>affected.has(part.parent))?structuredClone(feature):feature);
+  const features=project.features.map(feature=>{
+    if(!(affected.has(feature.id)||smartMemberParts(feature).some(part=>affected.has(part.parent))))return feature;
+    const copy = detachFeature(feature, { shape: 'runtime' });
+    return copy;
+  });
   const source = {
     ...project,
     nodes:Object.assign(Object.create(project.nodes),Object.fromEntries(features.filter((f,i)=>f!==project.features[i]).flatMap(f=>f.nodes.map(id=>[id,{...project.nodes[id]}])))),

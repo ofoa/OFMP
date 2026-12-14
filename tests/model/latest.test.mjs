@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 globalThis.crypto ??= webcrypto;
 import {  addFeature, validateProject } from "../../src/editor/model/model.js";
+import { propertyView } from "../../src/editor/model/properties.js";
 import {
   copyObjects,
   pasteObjects,
@@ -70,7 +71,7 @@ test('paste to another category takes its current style and keeps semantic attri
   const copies = pasteObjects(p, copyObjects(p, [f.id]), { x: 0, y: 0 });
   transferObjects(p, copies, 'secondary', { preserveAttributes: true });
   assert.equal(copies[0].name, '名字');
-  assert.equal(copies[0].properties.oneway, 'yes');
+  assert.equal(propertyView(copies[0]).oneway, 'yes');
   assert.equal(copies[0].style.widthM, 70);
   assert.equal(resolvedStyle(p, copies[0], 18).color, '#fedcba');
   assert.deepEqual(
@@ -92,8 +93,8 @@ test('Alt layer transfer preserves road attributes instead of applying target de
   assert.equal(f.category, 'secondary');
   assert.equal(f.style.widthM, 17);
   assert.equal(resolvedStyle(p, f, 18).color, '#fedcba');
-  assert.equal(f.properties.oneway, '-1');
-  assert.equal(f.properties.lanes, 3);
+  assert.equal(propertyView(f).oneway, '-1');
+  assert.equal(propertyView(f).lanes, 3);
   assert.equal(f.structure, 'elevated');
   assert.equal(f.level, 4);
 });
@@ -112,7 +113,7 @@ test('copied road keeps source appearance and valid structure spans after paste 
   transferObjects(p, [copy], 'secondary', { preserveAttributes: true });
   assert.equal(copy.style.widthM, 19);
   assert.equal(resolvedStyle(p, copy, 18).color, '#fedcba');
-  assert.equal(copy.properties.oneway, '-1');
+  assert.equal(propertyView(copy).oneway, '-1');
   assert.equal(copy.spans.length, 1);
   assert.ok(copy.nodes.includes(copy.spans[0].from));
   assert.ok(copy.nodes.includes(copy.spans[0].to));

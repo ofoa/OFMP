@@ -1,11 +1,15 @@
 import { androidButton } from './android-chrome.js';
+import { write } from '../entities/tag-keys.js';
 import {
   ADMIN_LEVELS,
   adminLevel,
   isAdministrativePlace,
   isAdministrativeBoundary,
   adminBoundaries,
+  administrativeBoundaryIdsForPlace,
+  isBoundaryGeometry,
   setAdminRelation,
+  syncAdministrativeRelationTags,
   administrativeProblems,
   administrativeFaceIndex,administrativeFaceAt,toggleAdministrativeFace,
 } from "../model/administrative-boundaries.js";
@@ -42,8 +46,8 @@ export function administrativeProperties(
       edit(
         () =>
           objects.forEach((f) => {
-            f.properties ??= {};
-            f.properties.admin_level = level.value;
+            write(f, { kind: 'properties', key: 'admin_level' }, level.value);
+            syncAdministrativeRelationTags(project, f);
           }),
         "设置行政级别",
       );
@@ -191,8 +195,10 @@ export function installAdministrativeTool({
       revision = getGeometryRevision();
     const level=adminLevel(place(),p);
     if (cache?.project === p && cache.revision === revision&&cache.level===level) return cache.lines;
+    const related = new Set(administrativeBoundaryIdsForPlace(p, place()?.id));
     const items = p.features
-      .filter((f) => isAdministrativeBoundary(f, p) && visible(f))
+      .filter((f) => (isAdministrativeBoundary(f, p) || related.has(f.id)) &&
+        isBoundaryGeometry(f) && visible(f))
       .map((f) => ({
         f,
         color: resolvedStyle(p, f).color || '#a47b9f',
@@ -232,7 +238,7 @@ export function installAdministrativeTool({
     }
     return result;
   };
-  const relatedIds = () => new Set(getProject().relations.filter(r=>r.type==='administrative-boundary'&&r.a===placeId).map(r=>r.b));
+  const relatedIds = () => new Set(adminBoundaries(getProject(), place()).map(f=>f.id));
   const appearance = (id,color,related) => {
     const linked=related.has(id),hover=id===hoverId;
     const faceAdd=facePlan?.add.includes(id),faceRemove=facePlan?.remove.includes(id);

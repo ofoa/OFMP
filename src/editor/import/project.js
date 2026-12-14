@@ -6,11 +6,31 @@ import { showForm } from '../ui/form.js';
 import { runProgress } from '../ui/progress.js';
 import { migrateLegacyEmbeddedImages } from './legacy-images.js';
 
+/**
+ * Parse an imported .ofmp file and run the full legacy migration.
+ *
+ * Import uses the same tolerant loading as opening a project, so a valid old
+ * file that omits `level` / `name` still imports. A feature that cannot be
+ * understood is dropped by the tolerant loader; merging a partial file would
+ * silently lose data, so any drop cancels the whole import.
+ */
+export function parseProjectText(text) {
+  let skipped = 0;
+  const source = validateProject(JSON.parse(text), {
+    tolerant: true,
+    onWarning: (count) => {
+      skipped += count;
+    },
+  });
+  if (skipped) throw Error(`导入文件有 ${skipped} 个无法识别的地图对象，已取消导入`);
+  return source;
+}
+
 export async function importProjectFile(
   file,
   { getProject, edit, placeOnPlanet, onDone, materializeReference = null },
 ) {
-  const source = validateProject(JSON.parse(await file.text()));
+  const source = parseProjectText(await file.text());
   await migrateLegacyEmbeddedImages(source, { materialize: materializeReference });
   const target = getProject();
   if (isPlanet(target) && !isPlanet(source)) return placeOnPlanet(file);

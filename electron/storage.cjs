@@ -40,12 +40,15 @@ function atomicWrite(file, data) {
 }
 function projectMetadata(data) {
   const p = typeof data === 'string' ? JSON.parse(data) : data;
+  // v6 files are layered; v5 files keep nodes/features at the top level.
+  const nodes = p.nodes ?? p.entities?.osm?.nodes;
+  const features = p.features ?? p.entities?.osm?.ways;
   if (
     p.format !== 'ofmp' ||
     typeof p.id !== 'string' ||
     !/^[\w-]{1,100}$/.test(p.id) ||
-    !p.nodes ||
-    !Array.isArray(p.features)
+    !nodes ||
+    !features
   )
     throw Error('项目数据无效');
   const propertyArchiveId = p.extensions?.planetAtlas?.propertyArchiveId;

@@ -2,6 +2,7 @@ import { addFeature, projectCategories } from '../model/model.js';
 import { close } from './geometry.js';
 
 export function generatedBuildingCategory(project, source) {
+  // Fill results carry file-shaped source records, so read the raw building tag.
   const type = source?.tags?.building || 'yes',
     aliases = { detached: 'house', garages: 'building_garage' };
   return (

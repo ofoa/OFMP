@@ -36,7 +36,7 @@ export function exportPreferences(project, saved = {}, currentZoom = 16) {
   const mode = (kind) => {
     const old = saved[kind] || {};
     return {
-      format: ['svg', 'png', 'jpeg', 'webp', 'pdf', 'tiff'].includes(old.format) ? old.format : 'svg',
+      format: ['svg', 'png', 'jpeg', 'webp', 'pdf', 'tiff', 'osm'].includes(old.format) ? old.format : 'svg',
       zoom: clamp(old.zoom, 0, 24, kind === 'line' ? 24 : Math.round(clamp(currentZoom, 0, 24, 16) * 10) / 10),
       background: old.background || '#ffffff',
       lineColor: old.lineColor || '#000000',

@@ -7,8 +7,9 @@ import { readFileSync } from 'node:fs';
 globalThis.crypto ??= webcrypto;
 const { createProject, addFeature, connectRoads, validateProject } = await import("../../src/editor/model/model.js");
 const { findSnap, commitSnap, crossings, splitLineAt, mergeLines } = await import("../../src/editor/geometry/geometry.js");
-const { ensureProperties, propertyFields, setProperty, reverseDirection } =
+const { ensureProperties, propertyFields, propertyView, setProperty, reverseDirection } =
   await import("../../src/editor/model/properties.js");
+const { read, write } = await import("../../src/editor/entities/tag-keys.js");
 const { drawing } = await import("../../src/editor/render/render.js");
 const pts = (...a) => a.map(([x, y]) => ({ x, y }));
 function pair() {
@@ -39,7 +40,7 @@ test('place names render from their centre anchor without exposing a point marke
 test('v1 migration converts pixel width once and retains fixed source sample', () => {
   const raw = JSON.parse(readFileSync(new URL("../fixtures/v1.ofmp", import.meta.url), 'utf8'));
   const p = validateProject(structuredClone(raw));
-  assert.equal(p.schemaVersion, 5);
+  assert.equal(p.schemaVersion, 6);
   assert.equal(p.features[2].style.widthM, 48);
   assert.equal(p.styles.street.widthM, 60);
   assert.equal(raw.schemaVersion, 1);
@@ -164,22 +165,22 @@ test('semantic attributes survive category changes, reversal and saving', () => 
   setProperty(f, 'oneway', 'yes');
   setProperty(f, 'lanes', '3');
   setProperty(f, 'maxspeed', '60');
-  f.properties.custom = 'keep';
+  write(f, { kind: 'properties', key: 'custom' }, 'keep');
   const original = [...f.nodes];
   reverseDirection(f);
   assert.deepEqual(f.nodes, original.reverse());
-  assert.equal(f.properties.oneway, 'yes');
+  assert.equal(propertyView(f).oneway, 'yes');
   f.category = 'rail';
   ensureProperties(f);
-  assert.equal(f.properties.lanes, 3);
-  assert.equal(f.properties.gauge, 1435);
-  assert.equal(validateProject(JSON.parse(JSON.stringify(p))).features[0].properties.custom, 'keep');
+  assert.equal(read(f, { kind: 'tag', key: 'lanes', defaultValue: 2 }), 3);
+  assert.equal(propertyView(f).gauge, 1435);
+  assert.equal(propertyView(validateProject(JSON.parse(JSON.stringify(p))).features[0]).custom, 'keep');
 });
 test('lane counts round decimals while other invalid values are rejected', () => {
   const p = createProject(),
     f = addFeature(p, 'street', pts([0, 0], [1, 0]));
   setProperty(f, 'lanes', '1.5');
-  assert.equal(f.properties.lanes, 2);
+  assert.equal(propertyView(f).lanes, 2);
   assert.throws(() => setProperty(f, 'maxspeed', '-2'));
   assert.throws(() => setProperty(f, 'oneway', 'maybe'));
 });
@@ -191,7 +192,7 @@ test('splitting copies attributes and legacy crossings are archived on validatio
   p.nodes[id] = { x: 25, y: 50 };
   a.nodes.splice(1, 0, id);
   const other = splitLineAt(p, a, id);
-  assert.equal(other.properties.oneway, 'yes');
+  assert.equal(propertyView(other).oneway, 'yes');
   validateProject(p);
   assert.equal(p.relations.length, 0);
   assert.equal(p.extensions.legacyCrossings.length, 1);
@@ -204,7 +205,7 @@ test('merging reconciles orientation without changing physical one-way direction
   setProperty(b, 'oneway', '-1');
   mergeLines(p, a, b);
   assert.equal(p.features.length, 1);
-  assert.equal(a.properties.oneway, 'yes');
+  assert.equal(propertyView(a).oneway, 'yes');
   assert.deepEqual(
     a.nodes.map((id) => p.nodes[id].x),
     [0, 10, 20],
@@ -218,5 +219,5 @@ test('merging differing directions uses the first selected road as authority', (
   setProperty(b, 'oneway', 'yes');
   mergeLines(p, a, b);
   assert.equal(p.features.length, 1);
-  assert.equal(a.properties.oneway, 'yes');
+  assert.equal(propertyView(a).oneway, 'yes');
 });

@@ -4,7 +4,7 @@ import { COMMON_TYPES } from '../model/catalog.js';
 
 export const ALL_LAYER_GROUP = '__all__';
 export const favoriteLayers = (savedFavorites) =>
-  new Set(savedFavorites ?? [...COMMON_TYPES, 'label_suburb', 'label_neighbourhood']);
+  new Set(savedFavorites ?? [...COMMON_TYPES, 'label_suburb', 'label_neighbourhood', 'relation_part']);
 
 export const GROUP_ORDER = [
   '标记',
@@ -16,6 +16,7 @@ export const GROUP_ORDER = [
   '设施',
   '特殊线条',
   '自定义',
+  '关系',
   '矢量对象',
 ];
 export const groupName = (group) => groupLabel(group === '标记' ? '地名' : group === '路网' ? '道路' : group === '矢量对象' ? 'SVG' : group);

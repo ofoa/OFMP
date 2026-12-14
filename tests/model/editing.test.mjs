@@ -8,9 +8,10 @@ const { copyNodes, pasteNodes, deleteNodes, moveNodes, nodesInBox } =
 const { arrowLayout, VectorTileCache } = await import("../../src/editor/render/tiles.js");
 const { drawing } = await import("../../src/editor/render/render.js");
 const { scaleDistance } = await import("../../src/editor/render/scale.js");
+const { osmTagObject } = await import("../../src/editor/entities/tag-keys.js");
 const { minimumZoom } = await import("../../src/editor/state/settings.js");
 const { addBridgeSpan } = await import("../../src/editor/geometry/bridges.js");
-const { reverseDirection } = await import("../../src/editor/model/properties.js");
+const { reverseDirection, propertyView } = await import("../../src/editor/model/properties.js");
 const points = (...pairs) => pairs.map(([x, y]) => ({ x, y }));
 test('arrows start at configured z17 and sit a quarter of an ordinary road width from center', () => {
   const p = createProject();p.defaults.primary={smartRoadEnabled:false};
@@ -43,7 +44,7 @@ test('reversing nodes rebuilds the cached direction-arrow layout immediately', (
   const after = arrowLayout(p, f, 2);
   drawing(p, { scale: 2, layoutScale: 2, cache, revision: 2 });
   assert.ok(cache.stats.arrowBuilds > builds);
-  assert.equal(f.properties.oneway, 'yes');
+  assert.equal(propertyView(f).oneway, 'yes');
   assert.ok(before.length && after.length);
   assert.ok(Math.abs(((after[0].angle - before[0].angle + 360) % 360) - 180) < 1e-7);
 });
@@ -74,7 +75,7 @@ test('node copy orders selection along source and preserves properties without s
     copy.nodes.map((id) => p.nodes[id]),
     points([120, 110], [140, 100]),
   );
-  assert.deepEqual(copy.properties, f.properties);
+  assert.deepEqual(propertyView(copy), propertyView(f));
   assert.equal(copy.name, '来源');
   assert.equal(copy.style.widthM, 35);
   assert.ok(copy.nodes.every((id) => !f.nodes.includes(id)));
@@ -134,6 +135,6 @@ test('island nesting paints sea, island and lake independent of creation order',
   const svg = drawing(p);
   assert.ok(svg.indexOf(sea.id) < svg.indexOf(island.id));
   assert.ok(svg.indexOf(island.id) < svg.indexOf(lake.id));
-  assert.equal(island.tags.place, 'island');
+  assert.equal(osmTagObject(island.tags).place, 'island');
   assert.equal(validateProject(structuredClone(p)).features[1].category, 'island');
 });

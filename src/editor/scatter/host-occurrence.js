@@ -1,4 +1,5 @@
 import data from "./occurrence-profiles-data.js";
+import { domainBag, domainValueObject, osmTagObject } from "../entities/tag-keys.js";
 import context from "./context-profiles-data.js";
 import { shopCount } from "./statistical-sampling.js";
 export const SHOP_OCCURRENCE_DATA = data;
@@ -10,7 +11,7 @@ export const planShopCount = (host, category) =>
 export const sourceHostKind = (host) => data.hostKinds[host.id] || host.group;
 export function targetHostKind(feature, group) {
   if (group !== "housing") return group;
-  const t = { ...feature.tags, ...feature.properties },
+  const t = { ...osmTagObject(feature.tags), ...domainValueObject(domainBag(feature)) },
     building = t["building:use"] || t.building || feature.category;
   if (["apartments", "dormitory"].includes(building)) return "apartments";
   if (["house", "detached", "terrace", "semidetached_house"].includes(building))

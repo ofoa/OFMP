@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 globalThis.crypto ??= webcrypto;
 import { createProject, addFeature, validateProject } from "../../src/editor/model/model.js";
+import { setProperty } from "../../src/editor/model/properties.js";
 import { crossSection } from "../../src/smart-roads/geometry/cross-section.js";
 import { deriveSmartProject } from "../../src/smart-roads/model/derived-project.js";
 import { roadProfile, smartRoadAllowed, rememberProfile, drawingRoadProfile, withMainRoadWidth } from "../../src/smart-roads/model/profile.js";
@@ -95,11 +96,13 @@ test('carriageways and side roads respect object driving side and signed gap', (
       ],
       { sideRight: true, sideGap: -1 },
     );
-  f.properties.driving_side = 'right';
+  // 通行侧是 tag 字段，必须走公共写入入口；直接改 properties 视图不会同步 tags，
+  // 而渲染与断面读取已统一从 tags 取值。
+  setProperty(f, 'driving_side', 'right');
   let bands = crossSection(p, f, 18);
   assert.equal(bands.find((b) => b.id === 'forward').offset, 6);
   assert.equal(bands.find((b) => b.id === 'side-Right').offset, 12);
-  f.properties.driving_side = 'left';
+  setProperty(f, 'driving_side', 'left');
   bands = crossSection(p, f, 18);
   assert.equal(bands.find((b) => b.id === 'forward').offset, -6);
   assert.equal(bands.find((b) => b.id === 'side-Right').direction, '-1');

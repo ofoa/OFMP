@@ -10,6 +10,7 @@ import { advance, distance, wrapAngle } from '../../src/editor/geometry/alignmen
 import { fitRailway } from '../../src/editor/geometry/alignment/fit.js';
 import { webcrypto } from 'node:crypto';
 import { createProject, addFeature, validateProject } from '../../src/editor/model/model.js';
+import { propertyView } from '../../src/editor/model/properties.js';
 import {
   railwaySelection,
   prepareRailwayApplication,
@@ -659,8 +660,9 @@ test('parallel application preserves alternating bridge, tunnel and ground overr
     assert.deepEqual(track.spans.map(({ kind, level }) => [kind, level]), structures);
     assert.deepEqual(track.spans.flatMap(span => [span.from, span.to])
       .map(id => mapping[track.nodes.indexOf(id)]), indices);
-    for (const key of ['category', 'name', 'style', 'tags', 'properties', 'label', 'extensions', 'level', 'structure'])
+    for (const key of ['category', 'name', 'style', 'tags', 'label', 'extensions', 'level', 'structure'])
       assert.deepEqual(track[key], original[key], key);
+    assert.deepEqual(propertyView(track), propertyView(source));
   }
   const partial = parallelPlan(project, source, { spacing: .5, side: 'center', nodes: original.nodes.slice(2, 6) });
   const [kept, copy] = applyParallelPlan(project, source, partial);

@@ -13,6 +13,7 @@ import {
   joinPreview,
 } from "../../src/editor/geometry/road-connections.js";
 import { setStructureSpan } from "../../src/editor/geometry/bridges.js";
+import { propertyView } from "../../src/editor/model/properties.js";
 import { radiusAfterHandleDrag } from "../../src/editor/ui/road-junction-tools.js";
 
 const road = (project, points, oneway = 'yes') =>
@@ -51,7 +52,7 @@ test('连接道保留原路径并生成共享端点的普通路径', () => {
   assert.equal(project.features.length, before + 1);
   assert.equal(connector.extensions.smartRoad, undefined);
   assert.equal(connector.extensions.generatedConnection.radius, 20);
-  assert.equal(connector.properties.oneway, 'yes');
+  assert.equal(propertyView(connector).oneway, 'yes');
   assert.equal(connector.style.widthM, 6);
   assert.ok(east.nodes.includes(connector.nodes[0]));
   assert.ok(south.nodes.includes(connector.nodes.at(-1)));
@@ -136,7 +137,7 @@ test('环岛是闭合的普通单向路径并按角度精度采样', () => {
   assert.equal(ring.geometry, 'line');
   assert.equal(ring.nodes[0], ring.nodes.at(-1));
   assert.equal(ring.nodes.length, 37);
-  assert.equal(ring.properties.oneway, '-1', 'default right-hand traffic circulates counterclockwise on screen');
+  assert.equal(propertyView(ring).oneway, '-1', 'default right-hand traffic circulates counterclockwise on screen');
   assert.equal(ring.extensions.ordinaryRoundabout, true);
   assert.equal(ring.extensions.smartRoad, undefined);
 });
@@ -152,7 +153,7 @@ test('环岛在非道路的线、面和项目图层使用对应的几何和属�
     assert.equal(loop.nodes[0] === loop.nodes.at(-1), loop.geometry === 'line');
     assert.equal(new Set(loop.nodes).size, 36);
     assert.equal(loop.extensions.ordinaryRoundabout, undefined);
-    assert.equal(loop.properties.junction, undefined);
+    assert.equal(propertyView(loop).junction, undefined);
     assert.notEqual(loop.style.widthM, 31);
     for (const nodeId of loop.nodes) {
       const point = project.nodes[nodeId];

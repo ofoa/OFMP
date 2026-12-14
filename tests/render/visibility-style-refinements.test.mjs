@@ -114,16 +114,16 @@ test('gray road rendering delays non-exempt layers and retains the pedestrian th
     assert.ok(bundle.display.styleRanges[id].every(range => range.minZoom >= min && range.maxZoom >= min), id);
   }
 });
-test("gray buildings start at z15 and land use inherits the revised palette and limits", () => {
+test("gray buildings start at z15 and land use stays visible at high zoom", () => {
   const b = bundles.find((b) => b.name === "gray").bundle;
   for (const c of categories.filter((c) => c.group === "建筑")) {
     assert.equal(b.display.minZoom[c.id], 15, c.id);
     assert.ok((b.display.styleRanges[c.id] || []).every(range => range.minZoom >= 15));
   }
   for (const id of ['commercial', 'retail']) {
-    assert.equal(b.display.maxZoom[id], 17);
-    assert.equal(b.styles[id].label.maxZoom, 17);
-    assert.ok(b.display.styleRanges[id].every(range => range.maxZoom <= 17));
+    assert.equal(b.display.maxZoom[id], undefined);
+    assert.equal(b.styles[id].label.maxZoom, undefined);
+    assert.ok(b.display.styleRanges[id].some(range => range.minZoom === 17 && range.maxZoom >= 24));
   }
   assert.equal(b.styles.residential.color, b.theme.background);
 });

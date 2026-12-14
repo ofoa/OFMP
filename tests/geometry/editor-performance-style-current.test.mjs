@@ -82,11 +82,12 @@ test('append-only fill history retains exact undo, redo, holes and unrelated geo
   const before=codec.capture(p),original=JSON.parse(JSON.stringify(p));
   const feature=addFeature(p,'building',ring(10,10,20,30).slice(0,-1));
   const added=codec.capture(p,{appendOnly:true}),after=JSON.parse(JSON.stringify(p));
-  assert.deepEqual(codec.restore(before).nodes,original.nodes);assert.deepEqual(codec.restore(before).features,original.features);
-  assert.deepEqual(codec.restore(added).nodes,after.nodes);assert.deepEqual(codec.restore(added).features,after.features);
+  const plain=value=>JSON.parse(JSON.stringify(value));
+  assert.deepEqual(codec.restore(before).nodes,original.nodes);assert.deepEqual(plain(codec.restore(before).features),original.features);
+  assert.deepEqual(codec.restore(added).nodes,after.nodes);assert.deepEqual(plain(codec.restore(added).features),after.features);
   p.features=p.features.filter(f=>f!==feature);for(const id of feature.nodes)delete p.nodes[id];
   const removed=codec.capture(p,{appendOnly:true});
-  assert.deepEqual(codec.restore(removed).features,p.features,'a deletion must fall back to a complete capture');
+  assert.deepEqual(plain(codec.restore(removed).features),plain(p.features),'a deletion must fall back to a complete capture');
 });
 
 test('appending generated polygons reuses unchanged physical roads with an identical full snapshot',()=>{

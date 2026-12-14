@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { addFeature, createProject } from '../../src/editor/model/model.js';
+import { propertyView } from '../../src/editor/model/properties.js';
 import { resolvedStyle } from '../../src/editor/model/style-resolver.js';
 import { applyStyleBundle, builtInStylePreset, styleBundle } from '../../src/editor/model/style-io.js';
 import { drawing, exportSVG } from '../../src/editor/render/render.js';
@@ -63,7 +64,7 @@ test('coincident railway and metro station symbols share the cross-layer layout'
   const markup = drawing(p, { scale: scaleAt(19) });
   assert.ok(has(markup, rail) && !has(markup, metro));
   assert.equal(p.features.length, 2);
-  assert.equal(metro.properties.station, 'subway');
+  assert.equal(propertyView(metro).station, 'subway');
 });
 
 test('outline is included and adjacent planet tiles give a boundary pair the same winner', () => {

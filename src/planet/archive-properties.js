@@ -1,4 +1,5 @@
 const payload = '__ofmpArchiveProperties';
+import { replaceDomainValues } from '../editor/entities/tag-keys.js';
 
 // A local edit or an exported crop needs the complete feature records. The
 // overview only reads geometry and the ordinary small property fields.
@@ -11,7 +12,10 @@ export async function materializePlanetProperties(planet, features, read = globa
     const batch = pending.slice(start, start + 64);
     const records = await read(id, batch.map(feature => feature[payload]));
     for (const [index, feature] of batch.entries()) {
-      feature.properties = { ...records[index], ...feature.properties };
+      replaceDomainValues((feature.properties ??= {}), {
+        ...records[index],
+        ...feature.properties,
+      });
       delete feature[payload];
     }
   }

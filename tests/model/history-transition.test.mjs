@@ -8,7 +8,12 @@ import { createPlanet } from '../../src/planet/project.js';
 
 globalThis.crypto ??= webcrypto;
 
-const path = (id, nodes, extensions = {}) => ({ id, nodes, extensions, name: '', category: 'primary', geometry: 'line' });
+// 分层运行时按 properties 推导 OSM tags；显式给出 highway 让初始 adopt 与
+// 后续 restore 的推导结果一致，测试聚焦增量补丁本身。
+const path = (id, nodes, extensions = {}) => ({
+  id, nodes, extensions, name: '', category: 'primary', geometry: 'line',
+  properties: { highway: 'primary' },
+});
 
 test('cold history applies only changed nodes and features, retaining paint order and smart-member ownership', () => {
   const codec = new HistoryCodec(), project = createProject();
@@ -17,11 +22,14 @@ test('cold history applies only changed nodes and features, retaining paint orde
   const member = path('member', ['3', '4'], { smartMember: { parent: source.id } });
   const keep = path('keep', ['5', '6']);
   project.features = [source, member, keep];
+  // 分层运行时会把扁平记录包装成 live handle，后续编辑必须改 handle。
+  const live = (id) => project.features.find((feature) => feature.id === id);
+  const sourceLive = live('source'), keepLive = live('keep');
   const before = codec.capture(project);
   project.nodes['1'] = { x: 1, y: 175 };
   delete project.nodes['3'];
   project.nodes.fresh = { x: 300, y: 150 };
-  source.nodes.splice(1, 1, 'fresh', '1');
+  sourceLive.nodes.splice(1, 1, 'fresh', '1');
   project.features.splice(1, 1);
   const after = codec.capture(project);
 
@@ -36,10 +44,13 @@ test('cold history applies only changed nodes and features, retaining paint orde
     assert.deepEqual([...patch.changed.keys()].sort(), keys.sort());
     assert.deepEqual([...patch.nodes.keys()].sort(), ['1', '3', 'fresh']);
     cold.applyTransition(project, patch);
-    assert.deepEqual(project, cold.restore(to));
+    // 运行时项目的 layers 通过 getter 暴露；比较扁平数据而不是属性描述符。
+    // 期望值用仍持有渲染层的 codec 还原，避免扁平 restore 与 live handle 混比。
+    const flatten = (value) => JSON.parse(JSON.stringify(value));
+    assert.deepEqual(flatten(project), flatten(codec.restore(to)));
     assert.equal(project.nodes, nodes);
     assert.equal(nodes['2050'], untouched);
-    assert.equal(project.features.at(-1), keep);
+    assert.equal(project.features.at(-1), keepLive);
     assert.equal(cache.patchSourceHistory(project, revision, patch.changed, [...patch.nodes.keys()]), true);
     assert.equal(cache.sourceIndex, index);
     const rebuilt = new VectorTileCache();

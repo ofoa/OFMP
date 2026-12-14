@@ -160,8 +160,10 @@ async function unpackLargeProject(file, directory, id) {
     });
     flush();
     if (spilled) project.extensions.planetAtlas[archiveKey] = id;
+    const nodes = project.nodes ?? project.entities?.osm?.nodes;
+    const features = project.features ?? project.entities?.osm?.ways;
     if (project.format !== 'ofmp' || typeof project.id !== 'string' ||
-        !/^[\w-]{1,100}$/.test(project.id) || !project.nodes || !Array.isArray(project.features))
+        !/^[\w-]{1,100}$/.test(project.id) || !nodes || !features)
       throw Error('项目数据无效');
     return { data: JSON.stringify(project), metadata: { id: project.id, name: project.name }, spilled, cacheBytes: offset };
   } catch (error) {
