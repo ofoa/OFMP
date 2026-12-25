@@ -23,7 +23,7 @@ import { nearestOnPoints } from '../geometry/line-math.js';
 import { matchesKey } from '../input/bindings.js';
 import { settings, autoSimplifyTolerance } from '../state/settings.js';
 import { autoSimplifyControls } from './simplify-controls.js';
-import {engineeringConstraints,setEngineeringConstraints} from '../model/engineering-constraints.js';
+import {engineeringConstraints,setEngineeringConstraints,ROAD_RAMP_PRESETS as rampPresets} from '../model/engineering-constraints.js';
 import { shortcutLabel } from './operation-hints.js';
 import { lockIcon } from './icons.js';
 import { circleCenters, circleConstruction } from '../geometry/circle-construction.js';
@@ -113,14 +113,6 @@ function transitionControlSelect(id, value, change) {
 
 // CD 109 §4.13, with q = 0.6 and representative ramp speeds of 32, 46
 // and 65 km/h. Round the resulting drawing lengths to the nearest 5 m.
-const rampPresets = [
-  ['ramp-tight', '紧凑匝道', 45, 25],
-  ['ramp-normal', '一般匝道', 90, 40],
-  ['ramp-direct', '直连匝道', 180, 55],
-].map(([id, name, minimumRadius, maximumTransitionLength]) => ({
-  id, name, minimumRadius, maximumTransitionLength, minimumTangent: 0,
-  curvatureRate: 1 / (minimumRadius * maximumTransitionLength),
-}));
 const quickPresets = [...rampPresets, ...RAILWAY_PRESETS];
 const createArc = (center, start, end) => {
   const startAngle = angle(center, start), endAngle = angle(center, end);

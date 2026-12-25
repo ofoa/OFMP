@@ -91,6 +91,7 @@ import { prepareNodeDrag, translateNodeDrag } from './editor/geometry/move-selec
 import { installCircleTool } from './editor/ui/circle-tool.js';
 import { installRoadJunctionTools } from './editor/ui/road-junction-tools.js';
 import { installEngineeringTool } from './editor/ui/engineering-tool.js';
+import { installInterchangeTool } from './editor/ui/interchange-tool.js';
 import { installSketchTool } from './editor/sketch/tool.js';
 import { installRailwayTool } from './editor/ui/railway-tool.js';
 import { platformAxis, platformUsesTrack, reversePlatformTrack, syncPlatforms } from './editor/model/platforms.js';
@@ -402,6 +403,7 @@ let referenceSelectionLayers = null;
 let selectionTools = null;
 let circleTool = null;
 let roadJunctionUI = null;
+let interchangeUI = null;
 let engineeringUI = null;
 let sketchUI = null;
 let railwayUI = null;
@@ -2260,6 +2262,7 @@ function renderEditorOverlays(renderScale) {
       );
   }
   lines.push(roadJunctionUI?.overlay() || '');
+  lines.push(interchangeUI?.overlay() || '');
   lines.push(railwayUI?.overlay() || '');
   lines.push(circleTool?.overlay() || '');
   lines.push(smartRoadUI?.overlay() || '');
@@ -2680,6 +2683,10 @@ function panels() {
       (id) => chooseLayer(referenceLayerKey(id), 'lock'), container,
       () => { snapshotCache = null; dirty = true; }, transform);
     mountMobileTransform(container);
+    return;
+  }
+  if (interchangeUI?.renderPanel($('properties'))) {
+    if (mobile) androidToolOptions?.mount($('properties'));
     return;
   }
   if (roadJunctionUI?.renderPanel($('properties'))) {
@@ -6874,6 +6881,7 @@ window.addEventListener('keydown', (e) => {
   if (dialog || e.target.closest('.popup-menu') && !key('measureObjects')) return;
   if (sketchUI?.handleKey(e, config.shortcuts, input)) return;
   if (advanced?.toolKey(e, config.shortcuts)) return;
+  if (interchangeUI?.handleKey(e, config.shortcuts)) return;
   if (tool === 'measure' && !input &&
       (key('undoNode') || key('undo')) && measurement?.points.length) {
     e.preventDefault();
@@ -7309,7 +7317,7 @@ const planetOverviewUnavailable = new Set([
   'continue', 'joinPaths', 'breakPaths', 'boxTool', 'draw', 'chooseLayer', 'changeLayer',
   'insertNode', 'hole', 'snap', 'hideLayer', 'lockLayer', 'layerOpacity', 'viewOnly',
   'labels',
-  'simplify', 'smooth', 'boolean', 'joinRoad', 'connector', 'roundabout', 'railwayDouble',
+  'simplify', 'smooth', 'boolean', 'joinRoad', 'connector', 'roundabout', 'interchange', 'railwayDouble',
   'railwayTurnout', 'railwayPlatform', 'engineering', 'sketch', 'fill', 'check', 'inspector',
   'interface:showShortcutHints', 'interface:showLayerBadge', 'interface:showMapCaption',
   'interface:showDrawingToolbar',
@@ -7324,7 +7332,8 @@ function runCommand(action) {
       !(mobile && ['paste', 'pasteInPlace'].includes(action) && nodeClipboard?.format === 'ofmp-image-clipboard')) return;
   if (action === 'deleteFeature' && isPlanet(project) && referenceSelection)
     return planetUI.removeReference(referenceSelection);
-  const roadTool = { joinRoad: 'road-join', connector: 'road-connector', roundabout: 'road-roundabout' }[action];
+  const roadTool = { joinRoad: 'road-join', connector: 'road-connector', roundabout: 'road-roundabout',
+    interchange: 'road-interchange' }[action];
   if (roadTool) return document.querySelector(`[data-road-tool="${roadTool}"]`).click();
   if (action === 'deleteNodeTool') {
     if (nodeSet.size && commandEnabled('deleteNode')) return deleteNode();
@@ -7855,6 +7864,7 @@ async function loadProject(data, { keepPlanetEdit = false, deferWelcome = false,
   if (diskName) p.name = diskName;
   if (!keepPlanetEdit) await window.desktop?.forgetPlanetEdit?.();
   railwayUI?.close(false, false);
+  interchangeUI?.close();
   selectionTools?.cancel();
   smartRoadUI?.close();
   if (engineeringUI?.isActive()) engineeringUI.close();
@@ -8359,6 +8369,21 @@ $('layerList').addEventListener(
 );
 $('joinPaths').onclick = mergeSelected;
 $('breakPaths').onclick = disconnectSelected;
+interchangeUI = installInterchangeTool({
+  map, point: coord, getProject: () => project, selected: () => selected,
+  scene: () => deriveSmartProject(project, contentRevision),
+  focus: () => ({ x: view.x + view.w / 2, y: view.y + view.h / 2 }),
+  getScale: scale, setTool, edit, editable,
+  select: ids => { selected = ids; markNodes(null, []); },
+  redraw: render, panels, notify,
+  showPanel: () => { if (!mobile) sidebars.openRight(); },
+  refreshOverlay: () => {
+    const overlay = $('overlay'), markup = interchangeUI.overlay();
+    const previous = overlay.querySelector('[data-interchange-overlay]');
+    if (previous) previous.outerHTML = markup;
+    else if (markup) overlay.insertAdjacentHTML('beforeend', markup);
+  },
+});
 roadJunctionUI = installRoadJunctionTools({
   preferencesChanged: () => { snapshotCache = null; dirty = true; },
   renderTabs: propertyTabs,
@@ -9269,7 +9294,8 @@ $('tools').replaceChildren(
   separator(), document.querySelector('[data-tool="insert"]'), deleteNodeButton, $('joinPaths'), $('breakPaths'),
   separator(), ...geometryTools, moreButton,
   separator(), document.querySelector('[data-road-tool="road-join"]'), document.querySelector('[data-road-tool="road-connector"]'),
-  document.querySelector('[data-road-tool="road-roundabout"]'), $('parallelRailwayTool'), $('turnoutRailwayTool'), $('platformRailwayTool'),
+  document.querySelector('[data-road-tool="road-roundabout"]'), document.querySelector('[data-road-tool="road-interchange"]'),
+  $('parallelRailwayTool'), $('turnoutRailwayTool'), $('platformRailwayTool'),
   separator(), $('engineeringTool'), $('sketchTool'), $('fillTool'),
 );
 toolActions.prepend(orthogonalButton, boxTool, magnet, snapMenuArrow);
@@ -9284,6 +9310,7 @@ if (mobile) {
       else if (engineeringUI?.isActive()) engineeringUI.close();
       else if (fillUI?.isOpen()) { fillUI.close(); setTool('select'); }
       else if (roadJunctionUI?.isActive()) roadJunctionUI.close();
+      else if (interchangeUI?.isActive()) setTool('select');
       panels(); render();
     },
     draw: () => {
@@ -9678,7 +9705,7 @@ function installAndroidSelectionBar() {
     const ref = referenceSelection ? mobileImageReference() : null;
     bar.hidden = !['select', 'box'].includes(tool) || (!selected.length && !referenceSelection) ||
       !!(referenceSelection && !ref) ||
-      !!(railwayUI?.isActive() || engineeringUI?.isActive() || roadJunctionUI?.isActive() || fillUI?.isOpen());
+      !!(railwayUI?.isActive() || engineeringUI?.isActive() || roadJunctionUI?.isActive() || interchangeUI?.isActive() || fillUI?.isOpen());
     viewport.classList.toggle('android-selection-active', !bar.hidden);
     if (bar.hidden) return;
     images.hidden = !referenceSelection;
@@ -9794,6 +9821,7 @@ function installAndroidChrome() {
       setTool('select');
     }
     else if (roadJunctionUI?.isActive()) roadJunctionUI.close();
+    else if (interchangeUI?.isActive()) setTool('select');
     else setTool('select');
     panels(); render();
   };

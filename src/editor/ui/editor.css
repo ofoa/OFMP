@@ -63,6 +63,14 @@
 .engineering-candidate strong { font-size: 14px; }
 .engineering-candidate svg { display: block; width: 100%; height: 100px; }
 .engineering-candidate span { font-size: 11px; }
+.interchange-editor [hidden] { display: none !important; }
+.interchange-editor .interchange-candidates { margin-top: 10px; }
+.interchange-candidates .engineering-candidate svg { height: 68px; }
+.workspace aside .interchange-candidates button.engineering-candidate.active {
+  border-color: #4999cf;
+  background: #e7f4ff;
+  box-shadow: inset 0 0 0 1px #4999cf;
+}
 body {
   user-select: none;
 }

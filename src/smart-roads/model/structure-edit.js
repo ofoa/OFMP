@@ -130,9 +130,10 @@ export function migrateLegacySmartRoadStructures(project) {
 
 export function setRoadStructureSpan(project, feature, a, b, kind, context = null) {
   if (!feature || feature.geometry !== 'line') return false;
+  const level = context?.level;
   const member = detachedSource(feature);
   if (member) {
-    setStructureSpan(project, feature, a, b, kind);
+    setStructureSpan(project, feature, a, b, kind, { level });
     // Structure boundaries are ordinary topology vertices too. Register the
     // inserted boundary with the source and sibling members before refreshing
     // inherited structure metadata.
@@ -142,7 +143,7 @@ export function setRoadStructureSpan(project, feature, a, b, kind, context = nul
     return true;
   }
   if (!feature.extensions?.smartRoad?.enabled) {
-    setStructureSpan(project, feature, a, b, kind);
+    setStructureSpan(project, feature, a, b, kind, { level });
     return true;
   }
   // A smart-road centreline is a design guide, not a physical path. Structure

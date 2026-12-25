@@ -66,6 +66,8 @@ const icons = {
     '<path d="M5 3v18 M3 5h18" stroke-width="1.2" opacity=".5"/><path d="M5 21v-2A14 14 0 0 1 19 5h2" stroke-width="2"/>',
   roundabout:
     '<circle cx="12" cy="12" r="5"/><path d="M12 2v5 M17 12h5 M12 17v5 M2 12h5 M11 6l3 1-1 3 M18 12l-1 3-3-1"/>',
+  interchange:
+    '<path d="M12 2v20 M2 12h7m6 0h7"/><path d="M12 8a4 4 0 1 0-4 4m4-4a4 4 0 1 1 4 4m-4 4a4 4 0 1 0-4-4m4 4a4 4 0 1 1 4-4" stroke-width="1.35"/>',
   engineering:
     '<path d="M4 21V4 M4 16 21 4" stroke-dasharray="2 3" opacity=".6"/><path d="M4 21C4 11 10 10 21 4"/><circle cx="13" cy="15" r="4"/><path d="m13 15 3-2"/>',
   sketch: '<path d="M4 20V8l5-4 5 2 5-3 2 15-8 3Z"/><path d="M7 16h3v-3h3v-3h4" stroke-width="2"/>',
@@ -106,6 +108,7 @@ const tools = [
   ['[data-road-tool="road-join"]', 'join', '生成接入道'],
   ['[data-road-tool="road-connector"]', 'channel', '生成渠化道'],
   ['[data-road-tool="road-roundabout"]', 'roundabout', '生成环岛'],
+  ['[data-road-tool="road-interchange"]', 'interchange', '生成立交'],
   ['#engineeringTool', 'engineering', '工程绘制'],
   ['#sketchTool', 'sketch', '手绘草图转面'],
   ['#parallelRailwayTool', 'parallelRailway', '生成复线'],

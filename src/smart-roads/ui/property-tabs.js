@@ -40,6 +40,7 @@ export function propertyTabs(container, preferred = 'road', identity = '', navig
     if (value.startsWith('part:')) return 'part';
     if (value.startsWith('fill:')) return 'fill';
     if (value.startsWith('junction:')) return 'junction';
+    if (value.startsWith('interchange:')) return 'interchange';
     if (value.startsWith('side-range:')) return 'side-range';
     return 'object';
   };
@@ -82,6 +83,7 @@ export function propertyTabs(container, preferred = 'road', identity = '', navig
     railway: navigation.railwayTitle || '铁路',
     transform: '变换',
     junction: '路口',
+    interchange: '立交',
     layer: '图层',
     fill: '填充',
     tools: '工具',
@@ -103,7 +105,7 @@ export function propertyTabs(container, preferred = 'road', identity = '', navig
   };
   // Keep the inspector navigation stable across object types.  Workflow-only
   // pages and common pages always have the same visual order.
-  const order = ['road', 'properties', 'transform', 'engineering', 'sketch', 'railway', 'fill', 'junction', 'tools', 'layer'];
+  const order = ['road', 'properties', 'transform', 'engineering', 'sketch', 'railway', 'fill', 'junction', 'interchange', 'tools', 'layer'];
   for (const key of order.filter((key) => groups.has(key))) {
     const children = groups.get(key);
     const pane = document.createElement('section');

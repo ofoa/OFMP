@@ -1,3 +1,12 @@
+export const ROAD_RAMP_PRESETS = [
+  ['ramp-tight', '紧凑匝道', 45, 25],
+  ['ramp-normal', '一般匝道', 90, 40],
+  ['ramp-direct', '直连匝道', 180, 55],
+].map(([id, name, minimumRadius, maximumTransitionLength]) => ({
+  id, name, minimumRadius, maximumTransitionLength, minimumTangent: 0,
+  curvatureRate: 1 / (minimumRadius * maximumTransitionLength),
+}));
+
 export const ENGINEERING_CONSTRAINT_DEFAULTS = Object.freeze({
   minimumRadius: (30 * 30) / (127 * (0.06 + 0.15)),
   minimumSpiralLength: 15,

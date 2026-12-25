@@ -352,7 +352,7 @@ export function installAndroidToolbar(bar, { run, closeDrawers, closeActiveTool,
   drawButton.onclick = draw;
   primary.append(drawButton);
   for (const [key, title, selectors] of [
-    ['road', '道路工具', ['[data-road-tool=road-join]', '[data-road-tool=road-connector]', '[data-road-tool=road-roundabout]']],
+    ['road', '道路工具', ['[data-road-tool=road-join]', '[data-road-tool=road-connector]', '[data-road-tool=road-roundabout]', '[data-road-tool=road-interchange]']],
     ['rail', '铁路工具', ['#parallelRailwayTool', '#turnoutRailwayTool', '#platformRailwayTool']],
   ]) {
     const trigger = androidButton('androidGroup-' + key, title, key);

@@ -35,6 +35,7 @@ const files = [
   "tests/engineering/engineering-connector.test.mjs",
   "tests/engineering/engineering-path-search.test.mjs",
   "tests/engineering/engineering-quick.test.mjs",
+  "tests/engineering/interchange.test.mjs",
   "tests/model/road-junction-tools.test.mjs",
   "tests/model/model.test.mjs",
   "tests/model/v2.test.mjs",

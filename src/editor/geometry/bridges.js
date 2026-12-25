@@ -61,7 +61,7 @@ export function splitSpans(original, left, right) {
     });
   }
 }
-export function setStructureSpan(p, f, a, b, kind = 'bridge', { located = false } = {}) {
+export function setStructureSpan(p, f, a, b, kind = 'bridge', { located = false, level } = {}) {
   if (!['bridge', 'tunnel', 'ground'].includes(kind)) throw Error('区段类型无效');
   if (f.geometry !== 'line') throw Error('桥梁段只能设置在线路上');
   // A ground interval inside a whole bridge/tunnel needs an explicit
@@ -132,14 +132,15 @@ export function setStructureSpan(p, f, a, b, kind = 'bridge', { located = false 
   const span = {
     id: crypto.randomUUID(),
     kind,
-    level:
+    level: level ?? (
       Math.abs(Number(f.level)) > 1 && Number.isFinite(Number(f.level))
         ? Number(f.level)
         : kind === 'bridge'
           ? 1
           : kind === 'tunnel'
             ? -1
-            : 0,
+            : 0
+    ),
     from: f.nodes[lo],
     to: f.nodes[hi],
   };
