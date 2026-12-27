@@ -1,0 +1,14 @@
+﻿import { webcrypto } from 'node:crypto';
+globalThis.crypto ??= webcrypto;
+import { createProject } from './src/editor/model/model.js';
+import { addFeatures } from './src/editor/runtime/feature-adapter.js';
+import { drawing } from './src/editor/render/render.js';
+const p = createProject();
+const pts=[{x:0,y:0},{x:100,y:0},{x:100,y:100},{x:0,y:100}];
+const nodes = pts.map(({x,y})=>{const id=crypto.randomUUID();p.nodes[id]={x,y};return {id,x,y};});
+const mk=(geometry,id)=>({id,category:'relation_part',geometry,nodes:nodes.map(n=>n.id),name:'',properties:{},style:{},extensions:{},tags:{},level:0,structure:'ground'});
+const [poly] = addFeatures(p,[mk('polygon',crypto.randomUUID())]);
+const [line] = addFeatures(p,[mk('line',crypto.randomUUID())]);
+const svg = drawing(p,{scale:2, labels:false, references:false});
+console.log('poly rendered?', svg.includes(poly.id), 'line rendered?', svg.includes(line.id));
+console.log('svg length', svg.length);

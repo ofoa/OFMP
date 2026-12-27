@@ -1,4 +1,6 @@
 import { drawing } from "../editor/render/render.js";
+import { osmZoom } from "../editor/state/settings.js";
+import { relationLayerMarkup } from "../editor/render/relation.js";
 
 export function circleClipPath(circle, box, width, height) {
   const { x: cx, y: cy, r } = circle,
@@ -118,7 +120,11 @@ export function planetVectorSVG(project, options = {}) {
         /\btranslate\(\s*([-+\d.eE]+)(?:[\s,]+([-+\d.eE]+))?\s*\)/g,
         (_, x, y = "0") => `matrix(1 0 0 1 ${x} ${y})`,
       )}"`,
-  );
+  ) + relationLayerMarkup(project, {
+    scale: options.layoutScale ?? scale,
+    zoom: osmZoom(options.layoutScale ?? scale),
+    revision: drawingOptions.revision ?? null,
+  });
   // Clip in bounded output coordinates. A world-sized SVG clipping surface
   // can be empty even when its circle attributes themselves are representable.
   const clipPath = clipCircle

@@ -13,7 +13,7 @@ export const layerIcon = (c) =>
 export function orderedLayers(project, group) {
   const order = project.extensions?.layerOrder?.[group] || [];
   const rank = new Map(order.map((id, i) => [id, i]));
-  const defaults = projectCategories(project).filter((c) => c.group === group && !c.legacy);
+  const defaults = projectCategories(project).filter((c) => c.group === group && !c.legacy && !c.internal);
   const defaultRank = new Map(defaults.map((c, index) => [c.id, index]));
   return defaults.sort((a, b) => {
     const ar = rank.get(a.id),
@@ -126,7 +126,7 @@ export function installLayerPicker({
     let target = panel;
     if(styling && fixedStyle) {
       const categories=document.createElement('div');categories.className='layer-picker-categories';
-      for(const name of [...new Set(projectCategories(getProject()).filter(c=>!c.legacy).map(c=>c.group))].sort((a,b)=>GROUP_ORDER.indexOf(a)-GROUP_ORDER.indexOf(b))) {
+      for(const name of [...new Set(projectCategories(getProject()).filter(c=>!c.legacy&&!c.internal).map(c=>c.group))].sort((a,b)=>GROUP_ORDER.indexOf(a)-GROUP_ORDER.indexOf(b))) {
         const button=document.createElement('button');button.textContent=groupName(name);button.classList.toggle('current',name===group);
         button.onpointerdown=e=>{e.preventDefault();e.stopPropagation();group=name;index=0;render();};categories.append(button);
       }

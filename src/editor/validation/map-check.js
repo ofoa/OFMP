@@ -1,5 +1,5 @@
 import { compareGrade } from '../geometry/paint-order.js';
-import { administrativeProblems, isAdministrativePlace, ADMIN_RELATION } from '../model/administrative-boundaries.js';
+import { administrativeProblems, isAdministrativePlace, administrativePlaceId, isAdministrativeRelation } from '../model/administrative-boundaries.js';
 import { rings, allNodes, ringPoints, clearUnusedNodes } from '../geometry/rings.js';
 import { polygonArea, pointInPolygon } from '../geometry/line-math.js';
 import { ringCrossings } from '../geometry/topology.js';
@@ -185,8 +185,9 @@ export function inspectMap(p) {
     for(const warning of administrativeProblems(p,place))
       issue(warning.code,'warning',warning.message,warning.features,warning.point);
   const featureIds=new Set(valid.map(f=>f.id));
-  for(const relation of p.relations.filter(r=>r.type===ADMIN_RELATION))
-    if(!featureIds.has(relation.a))issue('admin-missing-place','warning','行政关系引用了不存在的地名',[relation.b],undefined);
+  for(const relation of p.relations.filter(r=>isAdministrativeRelation(r)))
+    for(const id of [administrativePlaceId(relation)].filter(Boolean))
+      if(!featureIds.has(id))issue('admin-missing-place','warning','行政关系引用了不存在的地名',[],undefined);
   // Inspection is a snapshot. Do not reuse an editing index after a repair.
   const snapshot = { ...p, features: roads },
     index = spatialIndex(snapshot, roads, 0),

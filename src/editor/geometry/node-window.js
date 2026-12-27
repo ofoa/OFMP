@@ -90,6 +90,9 @@ class NodeWindow {
     node.x = node.y = Infinity;
     node.x2 = node.y2 = -Infinity;
     const include = (q) => {
+      // A stale feature handle (replaced by a history restore) can still list a
+      // node that no longer exists; skip it instead of reading `undefined.x`.
+      if (!q) return;
       node.x = Math.min(node.x, q.x);
       node.y = Math.min(node.y, q.y);
       node.x2 = Math.max(node.x2, q.x2 ?? q.x);

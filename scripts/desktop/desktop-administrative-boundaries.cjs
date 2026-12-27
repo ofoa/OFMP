@@ -1,4 +1,4 @@
-const { app } = require("electron"),
+﻿const { app } = require("electron"),
   fs = require("node:fs/promises"),
   path = require("node:path"),
   assert = require("node:assert/strict");

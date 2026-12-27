@@ -1,8 +1,8 @@
 import { settings } from './settings.js';
 import { roadMetricsForSave } from '../../planet/road-metrics.js';
 export class AutosaveController {
-  constructor({ getProject, getRevision, save, onStatus = () => {}, timers = globalThis }) {
-    Object.assign(this, { getProject, getRevision, save, onStatus, timers });
+  constructor({ getProject, getRevision, save, serialize = JSON.stringify, onStatus = () => {}, timers = globalThis }) {
+    Object.assign(this, { getProject, getRevision, save, serialize, onStatus, timers });
     this.key = null;
     this.last = null;
     this.busy = false;
@@ -23,7 +23,7 @@ export class AutosaveController {
     if (this.busy || this.last === key || !settings(p).autosaveEnabled) return;
     this.busy = true;
     try {
-      const result = await this.save(JSON.stringify(roadMetricsForSave(p)));
+      const result = await this.save(this.serialize(roadMetricsForSave(p)));
       this.last = key;
       if (this.getProject().id === p.id) this.onStatus({ ok: true, result, revision, projectId: p.id });
     } catch (error) {

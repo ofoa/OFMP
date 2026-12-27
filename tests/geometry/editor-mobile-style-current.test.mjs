@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { webcrypto } from 'node:crypto';
 globalThis.crypto ??= webcrypto;
 import { createProject, addFeature, validateProject } from '../../src/editor/model/model.js';
-import { rememberDefaults } from '../../src/editor/model/properties.js';
+import { propertyView, rememberDefaults, setProperty } from '../../src/editor/model/properties.js';
 import { applyLayerStyleEdit } from '../../src/editor/model/layer-style-edit.js';
 import { applyStyleBundle } from '../../src/editor/model/style-io.js';
 import { resolvedStyle, resolvedTextStyle } from '../../src/editor/model/style-resolver.js';
@@ -25,9 +25,9 @@ const points = [
 test('remembered drawing attributes survive reload without copying identity or coordinates', () => {
   const p = createProject(),
     f = addFeature(p, 'apartments', [...points, { x: 800, y: 400 }, { x: 100, y: 400 }]);
-  f.properties['building:levels'] = 9;
-  f.properties.height = 28;
-  f.properties.description = '仅此建筑';
+  setProperty(f, 'building:levels', 9);
+  setProperty(f, 'height', 28);
+  setProperty(f, 'description', '仅此建筑');
   f.level = 2;
   f.structure = 'elevated';
   f.style = { color: '#aa3344', opacity: 0.7 };
@@ -38,9 +38,9 @@ test('remembered drawing attributes survive reload without copying identity or c
   rememberDefaults(p, f);
   const loaded = validateProject(JSON.parse(JSON.stringify(p))),
     next = addFeature(loaded, 'apartments', [...points, { x: 800, y: 400 }, { x: 100, y: 400 }]);
-  assert.equal(next.properties['building:levels'], 9);
-  assert.equal(next.properties.height, 28);
-  assert.equal(next.properties.description, '');
+  assert.equal(propertyView(next)['building:levels'], 9);
+  assert.equal(propertyView(next).height, 28);
+  assert.equal(propertyView(next).description, '');
   assert.equal(next.name, '');
   assert.notEqual(next.id, f.id);
   assert.equal(next.level, 2);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 globalThis.crypto ||= webcrypto;
 import { createProject, addFeature, validateProject, categories } from '../../src/editor/model/model.js';
-import { propertyFields, ensureProperties, categorySemantics } from '../../src/editor/model/properties.js';
+import { propertyFields, propertyView, ensureProperties, categorySemantics } from '../../src/editor/model/properties.js';
 import { stylePreset } from '../../src/editor/model/style-resource.js';
 import { exportSVG } from '../../src/editor/render/render.js';
 import { areaIconAnchor } from '../../src/editor/render/area-icon.js';
@@ -62,7 +62,8 @@ test('layer-owned semantic fields cannot contradict their layer, including rail,
     ['street', { highway: 'motorway' }],
   ]) {
     const f = ensureProperties({ category, properties, tags: { ...properties } });
-    for (const [k, v] of Object.entries(categorySemantics(category))) assert.equal(f.properties[k], v);
+    const view = propertyView(f);
+    for (const [k, v] of Object.entries(categorySemantics(category))) assert.equal(view[k], v);
   }
   assert.equal(propertyFields('narrow_gauge').find((f) => f.key === 'gauge').defaultValue, 1000);
 });

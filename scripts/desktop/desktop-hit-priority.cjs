@@ -163,7 +163,52 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     await input.click(axis);
     assert.deepEqual(await run('__ofmpInputDebug().selected'), [platform.station], 'the platform axis must win over the track beneath it');
     await fs.writeFile(path.join(output, 'platform-axis-priority.png'), (await wc.capturePage()).toPNG());
-    const result = { sameLayer, higherLayer, selectedCentreline, rightClickSelected, textOnly, platform, markerMovement: { x: moved.x - edge.x, y: moved.y - edge.y } };
+    const visibility = await run(`(async()=>{
+      const {createProject,addFeature,category}=await import('./src/editor/model/model.js');
+      const {createMultipolygon}=await import('./src/editor/relation/multipolygon.js');
+      const p=createProject(); p.extent={width:600,height:350};
+      p.extensions.display={...p.extensions.display,lodEnabled:false,labelCollision:false};
+      const plain=addFeature(p,'water',[{x:80,y:100},{x:220,y:100},{x:220,y:220},{x:80,y:220}]);
+      const outer=addFeature(p,'water',[{x:340,y:100},{x:520,y:100},{x:520,y:220},{x:340,y:220}]);
+      const relation=createMultipolygon(p,[outer.id]);
+      await __ofmpLoadProjectForTest(p);
+      window.__visibilityFixture={plain:plain.id,relation:relation.id,group:category('water').group};
+      return window.__visibilityFixture;
+    })()`);
+    const visibilityState = () => run(`(()=>{
+      const f=window.__visibilityFixture;
+      return {
+        plain: !!document.querySelector('#scene [data-id="' + f.plain + '"]'),
+        relation: !!document.querySelector('#overlay [data-relation-id="' + f.relation + '"]'),
+      };
+    })()`);
+    const openWaterLayer = async () => run(`(async()=>{
+      const f=window.__visibilityFixture;
+      if(!document.querySelector('#layerList [data-category="water"]')){
+        document.querySelector('#layerTabs [data-layer-tab="' + f.group + '"]')?.click();
+        await new Promise(r=>setTimeout(r,50));
+      }
+      return !!document.querySelector('#layerList [data-category="water"] [data-action="visible"]');
+    })()`);
+    assert.equal(await openWaterLayer(), true, 'water layer row is available in the layer panel');
+    assert.deepEqual(await visibilityState(), { plain: true, relation: true }, 'plain and multipolygon water faces start visible');
+    const toggleWater = async () => {
+      await run(`document.querySelector('#layerList [data-category="water"] [data-action="visible"]').click()`);
+      await wait(50);
+    };
+    await toggleWater();
+    assert.deepEqual(await visibilityState(), { plain: false, relation: false },
+      'hiding a layer hides plain and multipolygon faces in the same frame');
+    await toggleWater();
+    assert.deepEqual(await visibilityState(), { plain: true, relation: true },
+      'showing a layer restores plain and multipolygon faces in the same frame');
+    await toggleWater();
+    assert.deepEqual(await visibilityState(), { plain: false, relation: false },
+      'repeated toggles keep plain and multipolygon face visibility synchronized');
+    await toggleWater();
+    assert.deepEqual(await visibilityState(), { plain: true, relation: true },
+      'a second visibility cycle restores both faces together');
+    const result = { sameLayer, higherLayer, selectedCentreline, rightClickSelected, textOnly, platform, visibility, markerMovement: { x: moved.x - edge.x, y: moved.y - edge.y } };
     await fs.writeFile(path.join(output, 'result.json'), JSON.stringify(result, null, 2));
     console.log(JSON.stringify({ pass: true, ...result, output }));
     clearTimeout(timer);

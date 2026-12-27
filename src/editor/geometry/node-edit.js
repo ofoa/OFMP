@@ -8,6 +8,7 @@ import { reflowSmartRoadMembers, removeSmartRoadMemberNodes, syncSmartRoadTopolo
 import { releaseSmartRoadForDeletedMember } from '../../smart-roads/model/smart-member.js';
 import { captureGeneratedMemberNodes } from '../../smart-roads/model/manual-sections.js';
 import { releaseSmartEndTargets, incomingEndTargetRoads } from '../../smart-roads/geometry/end-target.js';
+import { detachFeature } from '../model/detach.js';
 
 export function nodesInBox(p, f, box) {
   if (f.nodes.length > 4096)
@@ -89,7 +90,7 @@ export function copyNodes(p, f, ids) {
   if (ids.some((id) => !ring.includes(id))) throw Error('请在同一条边界上选择节点');
   const ordered = ring.filter((id, i, a) => chosen.has(id) && a.indexOf(id) === i);
   if (ordered.length < 2) throw Error('至少选择两个节点才能复制为路径');
-  const metadata = structuredClone(f);
+  const metadata = detachFeature(f, { shape: f.__ref ? 'runtime' : 'authored' });
   metadata.style = { ...p.styles?.[f.category], ...metadata.style };
   delete metadata.id;
   delete metadata.nodes;

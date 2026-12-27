@@ -15,9 +15,8 @@ import { setRoadPreview, materializeRoad } from '../model/derived-project.js';
 import { roadTypes } from '../../editor/model/catalog.js';
 import { isRoad } from '../../editor/model/catalog.js';
 import { objectPropertyAllowed } from '../../editor/model/style-resolver.js';
-import { propertyFields, setProperty, rememberDefaults } from '../../editor/model/properties.js';
+import { propertyFields, rememberDefaults } from '../../editor/model/properties.js';
 import { rememberDrivingSide } from '../../editor/model/driving-side.js';
-import { changeRoadDrivingSide } from '../model/driving-side.js';
 import { markDetachedPartOverride } from '../model/detach-part.js';
 import { planetRoadEditorScale, transformRoadMetrics } from '../../planet/road-metrics.js';
 
@@ -150,62 +149,47 @@ export function roadControls({
   widthLabel.append(widthInput);
   widthLabel.hidden = smartActive || !allowObjectWidth;
   if (!smartActive && allowObjectWidth) road.append(widthLabel);
-  const roadFields = new Map();
-  for (const item of feature ? roadTargets : [{ category: id }])
-    for (const field of propertyFields(item.category))
+  root.append(road);
+  // Selected roads keep their OSM fields on the object page, next to the free
+  // tag list. Only drawing defaults (no feature) still own the semantic inputs,
+  // because there is no object yet to carry them.
+  if (!feature) {
+    const roadFields = new Map();
+    for (const field of propertyFields(id))
       if (!['ref', 'description', 'highway'].includes(field.key) && !(field.key === 'oneway' && smartActive))
         roadFields.set(field.key, field);
-  for (const field of roadFields.values()) {
-    const applicable = feature
-      ? roadTargets.filter((item) => propertyFields(item.category).some((candidate) => candidate.key === field.key))
-      : [];
-    const label = document.createElement('label');
-    label.append(document.createTextNode(field.label));
-    const input = document.createElement(field.type === 'select' ? 'select' : 'input');
-    if (field.type === 'select') for (const [value, title] of field.options) input.add(new Option(title, value));
-    else {
-      input.type = ['number', 'integer'].includes(field.type) ? 'number' : 'text';
-      if (input.type === 'number') input.step = 'any';
-    }
-    const values = feature
-      ? applicable.map((item) => item.properties?.[field.key] ?? '')
-      : [project.defaults?.[id]?.properties?.[field.key] ?? field.defaultValue ?? ''];
-    input.dataset.property = field.key;
-    const shared = values.length && values.every((value) => value === values[0]);
-    if (!shared && values.length > 1) {
-      if (field.type === 'select') input.add(new Option('', '__mixed__'), 0);
-      input.value = field.type === 'select' ? '__mixed__' : '';
-    } else input.value = values[0] ?? '';
-    input.onchange = () => {
-      if (input.value === '__mixed__') return;
-      edit(() => {
-        if (!feature) {
+    const attributes = document.createElement('div');
+    attributes.className = 'road-attribute-controls';
+    for (const field of roadFields.values()) {
+      const label = document.createElement('label');
+      label.append(document.createTextNode(field.label));
+      const input = document.createElement(field.type === 'select' ? 'select' : 'input');
+      if (field.type === 'select') for (const [value, title] of field.options) input.add(new Option(title, value));
+      else {
+        input.type = ['number', 'integer'].includes(field.type) ? 'number' : 'text';
+        if (input.type === 'number') input.step = 'any';
+      }
+      input.dataset.property = field.key;
+      input.value = project.defaults?.[id]?.properties?.[field.key] ?? field.defaultValue ?? '';
+      input.onchange = () => {
+        edit(() => {
           project.defaults[id] ??= {};
           project.defaults[id].properties ??= {};
           project.defaults[id].properties[field.key] = input.value;
           if (field.key === 'driving_side') rememberDrivingSide(project, input.value);
-          return;
-        }
-        for (const item of applicable) {
-          if (field.key === 'driving_side') changeRoadDrivingSide(project, item, input.value);
-          else setProperty(item, field.key, input.value, project);
-          if (field.key === 'oneway') markDetachedPartOverride(item, 'direction');
-          if (field.key === 'driving_side') rememberDrivingSide(project, input.value);
-          rememberDefaults(project, item, field.key);
-        }
-      }, '修改道路属性');
-      if (field.type === 'integer' && input.value !== '') input.value = String(Math.round(Number(input.value)));
-    };
-    label.append(input);
-    road.append(label);
+        }, '修改道路属性');
+        if (field.type === 'integer' && input.value !== '') input.value = String(Math.round(Number(input.value)));
+      };
+      label.append(input);
+      attributes.append(label);
+    }
+    root.append(attributes);
   }
-  root.append(road);
-  const attributes=document.createElement('div');attributes.className='road-attribute-controls';
-  for(const control of road.querySelectorAll('[data-property]'))attributes.append(control.closest('label'));
-  root.append(attributes);
 
   const showSmart = smartActive;
-  if (!showSmart) {const sides=document.createElement('details');sides.open=true;sides.className='property-section side-range-controls';sides.innerHTML='<summary>辅路区段</summary>';root.append(sides);return root;}
+  // The frontage section is only meaningful for a composite road; do not leave
+  // an empty placeholder group on ordinary roads.
+  if (!showSmart) return root;
   const targets = roadTargets.filter(
     (item) => item?.category === id && item.geometry === 'line' && !item.extensions?.smartPart,
   );

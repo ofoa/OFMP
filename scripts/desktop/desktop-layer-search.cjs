@@ -85,7 +85,7 @@ app.on('browser-window-created', (_, win) => win.webContents.once('did-finish-lo
     assert.ok(Math.abs(width - contentWidth) < 2, JSON.stringify({ width, contentWidth }));
     assert.ok(collapsedCount < expandedCount && expandedCount === mapContent.roads);
     assert.deepEqual({ ...sidebarContent, roads: undefined }, {
-      counts: 0, all: true, allIsDefault: true, relations: false, roads: undefined,
+      counts: 0, all: true, allIsDefault: true, relations: true, roads: undefined,
       imageInRoads: false, favorites: true, standaloneExpand: false, imageInAll: true, pinned: true, unpinned: true,
       imageId: 'search-image', section: '图片', sections: 1,
     });

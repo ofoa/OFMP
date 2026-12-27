@@ -14,7 +14,7 @@ const { settings, osmZoom, ZoomLevels } = await import("../../src/editor/state/s
 const { createSideRoads, offsetPolyline } = await import("../../src/editor/geometry/side-roads.js");
 const { addBridgeSpan, setStructureSpan, spanNodes } = await import("../../src/editor/geometry/bridges.js");
 const { disconnectLineAt, insertAt, splitLineAt, mergeLines } = await import("../../src/editor/geometry/geometry.js");
-const { rememberDefaults, reverseDirection } = await import("../../src/editor/model/properties.js");
+const { rememberDefaults, reverseDirection, propertyView, setProperty } = await import("../../src/editor/model/properties.js");
 const { drawing } = await import("../../src/editor/render/render.js");
 const { layerNumberFromTiming } = await import("../../src/editor/ui/layer-picker.js");
 
@@ -180,7 +180,7 @@ test('side roads honor signed edge gaps, width, level, handedness and physical d
       [19 + gap, -19 - gap],
     );
     assert.deepEqual(
-      roads.map((g) => g.properties.oneway),
+      roads.map((g) => propertyView(g).oneway),
       ['yes', '-1'],
     );
     assert.ok(roads.every((g) => g.level === 2 && g.style.widthM === 8 && !g.nodes.some((n) => f.nodes.includes(n))));
@@ -188,7 +188,7 @@ test('side roads honor signed edge gaps, width, level, handedness and physical d
   }
   const { p, f } = road();
   const g = createSideRoads(p, f, { side: 'left', drivingSide: 'left' })[0];
-  assert.equal(g.properties.oneway, 'yes');
+  assert.equal(propertyView(g).oneway, 'yes');
   assert.deepEqual(offsetPolyline(pts([0, 0], [100, 0], [100, 100]), 10), pts([0, 10], [90, 10], [90, 100]));
   assert.ok(
     offsetPolyline(pts([0, 0], [100, 0], [0, 1]), 10).every((q) => Number.isFinite(q.x) && Number.isFinite(q.y)),
@@ -207,17 +207,17 @@ test('former stations remain independent while tracks are edited, split and merg
 });
 test('per-type defaults preserve explicit direction unset and do not copy names', () => {
   const { p, f } = road();
-  f.properties.oneway = '';
-  f.properties.lanes = 3;
+  setProperty(f, 'oneway', '');
+  setProperty(f, 'lanes', 3);
   f.name = '不应复制';
   f.style.endCap = 'butt';
   rememberDefaults(p, f, 'oneway');
   const next = addFeature(p, 'primary', pts([0, 10], [1000, 10]));
-  assert.equal(next.properties.oneway, '');
-  assert.equal(next.properties.lanes, 3);
+  assert.equal(propertyView(next).oneway, '');
+  assert.equal(propertyView(next).lanes, 3);
   assert.equal(next.name, '');
   assert.equal(next.style.endCap, p.styles.primary.endCap || 'round');
-  assert.equal(addFeature(p, 'street', pts([0, 20], [100, 20])).properties.oneway, 'no');
+  assert.equal(propertyView(addFeature(p, 'street', pts([0, 20], [100, 20]))).oneway, 'no');
   validateProject(structuredClone(p));
 });
 test('catalog provides unique presets, buildings, footbridges, trees and arbitrary OSM tags', () => {

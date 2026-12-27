@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { createProject, addFeature } from "../../src/editor/model/model.js";
 import { HistoryCodec } from "../../src/editor/state/history-codec.js";
+import { serializeProject, stripLegacySnapshotTags } from "../../src/editor/model/layered-schema.js";
+import { osmTagObject } from "../../src/editor/entities/tag-keys.js";
 globalThis.crypto ??= webcrypto;
 
 test("history restore avoids a JSON reviver callback for every coordinate and preserves interned asset semantics", () => {
@@ -60,6 +62,26 @@ test("history reports missing immutable assets instead of returning damaged proj
     () => c.restore('{"styles":{"__ofmp_config":"missing"}}'),
     /历史记录缺少样式配置/,
   );
+});
+
+test("history asset ids are scoped to one project so snapshots never cross-reference", () => {
+  const c = new HistoryCodec();
+  const first = createProject();
+  first.name = "甲";
+  const firstData = c.capture(first);
+  const firstIds = new Set(c.assetIds());
+  assert.ok(firstIds.size > 0);
+
+  const second = createProject();
+  second.name = "乙";
+  const secondData = c.capture(second);
+  const newIds = c.assetIds().filter((id) => !firstIds.has(id));
+  assert.ok(newIds.length > 0, "second project interns its own assets");
+  const referenced = [...secondData.matchAll(/"__ofmp_(?:asset|config)":"([^"]+)"/g)]
+    .map((match) => match[1]);
+  assert.ok(referenced.length > 0);
+  assert.ok(referenced.every((id) => newIds.includes(id)), "no reused ids from the other project");
+  assert.notEqual(secondData, firstData);
 });
 
 test("history capture uses native serialization without a callback on every scalar, including escaped long strings", () => {
@@ -181,4 +203,70 @@ test("ordinary long node chains are immutable history assets and remain independ
   restored.features[0].nodes.splice(1, 4);
   assert.deepEqual(c.restore(before).features[0].nodes, ids);
   assert.deepEqual(c.restore(c.capture(restored)), restored);
+});
+
+test("legacy history states strip the runtime tag prefix from relations and the atlas once", () => {
+  const p = createProject();
+  const road = addFeature(p, "street", [{ x: 0, y: 0 }, { x: 10, y: 0 }], {
+    tags: { highway: "residential" },
+  });
+  const state = JSON.parse(JSON.stringify(p));
+  // History already stored feature tags raw; a legal `osm:` key survives.
+  state.features[0].tags = { highway: "residential", "osm:custom": "1" };
+  state.relations = [
+    { id: "r1", type: "multipolygon", tags: { "osm:type": "multipolygon" }, members: [] },
+  ];
+  state.extensions = {
+    ...state.extensions,
+    planetAtlas: {
+      nodes: {},
+      references: {},
+      features: {
+        w1: {
+          id: "w1",
+          category: "street",
+          geometry: "line",
+          nodes: state.features[0].nodes,
+          tags: { "osm:highway": "service" },
+          properties: {},
+        },
+      },
+    },
+  };
+  const c = new HistoryCodec();
+  c.capture(p); // restore uses the codec's layered mode
+  const restored = c.restore(JSON.stringify(state));
+
+  assert.equal(osmTagObject(restored.relations[0].tags).type, "multipolygon");
+  assert.equal(osmTagObject(restored.extensions.planetAtlas.features.w1.tags).highway, "service");
+  assert.equal(osmTagObject(restored.features[0].tags)["osm:custom"], "1");
+
+  const saved = JSON.parse(serializeProject(restored));
+  assert.equal(saved.entities.osm.relations.r1.tags.type, "multipolygon");
+  assert.equal(saved.extensions.planetAtlas.features.w1.tags.highway, "service");
+  assert.equal(saved.entities.osm.ways[road.id].tags["osm:custom"], "1");
+});
+
+test("legacy named snapshots strip runtime tag prefixes from every tag map", () => {
+  const legacy = {
+    format: "ofmp",
+    schemaVersion: 6,
+    features: [{ id: "f", tags: { "osm:highway": "residential", "osm:osm:custom": "1" } }],
+    nodes: { n1: { tags: { "osm:amenity": "cafe" } } },
+    relations: [{ id: "r", tags: { "osm:type": "multipolygon" } }],
+    extensions: { planetAtlas: { features: { w: { tags: { "osm:highway": "service" } } } } },
+  };
+  assert.equal(stripLegacySnapshotTags(legacy), legacy);
+  assert.deepEqual(legacy.features[0].tags, { highway: "residential", "osm:custom": "1" });
+  assert.deepEqual(legacy.nodes.n1.tags, { amenity: "cafe" });
+  assert.deepEqual(legacy.relations[0].tags, { type: "multipolygon" });
+  assert.deepEqual(legacy.extensions.planetAtlas.features.w.tags, { highway: "service" });
+
+  const layered = {
+    format: "ofmp",
+    entities: { osm: { ways: {} } },
+    features: [{ tags: { "osm:legal": "1" } }],
+  };
+  assert.equal(stripLegacySnapshotTags(layered), layered);
+  assert.deepEqual(layered.features[0].tags, { "osm:legal": "1" });
 });

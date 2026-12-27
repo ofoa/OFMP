@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 globalThis.crypto ??= webcrypto;
 import { createProject, addFeature, validateProject } from "../../src/editor/model/model.js";
+import { propertyView } from "../../src/editor/model/properties.js";
 import { deriveSmartProject } from "../../src/smart-roads/model/derived-project.js";
 import { crossSection } from "../../src/smart-roads/geometry/cross-section.js";
 import { roadProfile, changeRoadMode, applyRoadProfile, withMainRoadWidth } from "../../src/smart-roads/model/profile.js";
@@ -44,7 +45,7 @@ test('removed greenery options cannot create bands and main width keeps the smar
   assert.equal(a.extensions.smartRoad.mode, 'undivided');
   assert.equal(a.extensions.smartRoad.enabled, true);
   assert.equal(a.style.widthM, 24);
-  assert.equal(a.properties.oneway, 'no');
+  assert.equal(propertyView(a).oneway, 'no');
 });
 
 test('a frontage section is stored on its source road without detaching a rendered band', () => {

@@ -10,7 +10,7 @@ import {
 import {
   adminBoundaries,
   setAdminRelation,
-  ADMIN_RELATION,
+  isAdministrativeRelation,
 } from "../../src/editor/model/administrative-boundaries.js";
 import { createPlanet } from "../../src/planet/project.js";
 import { placementBox, importMap, cropMap } from "../../src/planet/transfer.js";
@@ -42,7 +42,13 @@ test("merge/import remaps administrative relationship endpoints", () => {
   importMap(target, p, { x: 0, y: 0, w: 1000, h: 800, scale: 1 }, false);
   const place = target.features.find((f) => f.geometry === "point");
   assert.equal(adminBoundaries(target, place).length, 1);
-  assert.notEqual(target.relations[0].a, p.relations[0].a);
+  const relation = target.relations.find((r) => isAdministrativeRelation(r));
+  assert.ok(relation);
+  assert.equal(relation.extensions.administrative.placeId, place.id);
+  assert.equal(
+    relation.members.find((member) => member.type === "way").ref,
+    target.features.find((f) => f.geometry === "line").id,
+  );
 });
 test("cropping preserves relations to every emitted boundary fragment", () => {
   const p = source(),
@@ -60,14 +66,14 @@ test("planet archival, save/reload, projected windows and full-geometry writebac
   importMap(planet, p, box, false);
   archivePlanetEdits(planet);
   assert.equal(
-    planet.relations.filter((r) => r.type === ADMIN_RELATION).length,
+    planet.relations.filter((r) => isAdministrativeRelation(r)).length,
     1,
   );
   const loaded = validateProject(JSON.parse(JSON.stringify(planet)), {
     tolerant: true,
   });
   assert.equal(
-    loaded.relations.filter((r) => r.type === ADMIN_RELATION).length,
+    loaded.relations.filter((r) => isAdministrativeRelation(r)).length,
     1,
   );
   const edited = planetWindow(loaded, box, { local: true, detached: true });
@@ -81,7 +87,7 @@ test("planet archival, save/reload, projected windows and full-geometry writebac
   assert.equal(next.name, "新行政区名");
   assert.equal(adminBoundaries(again, next).length, 1);
   assert.equal(
-    loaded.relations.filter((r) => r.type === ADMIN_RELATION).length,
+    loaded.relations.filter((r) => isAdministrativeRelation(r)).length,
     1,
   );
 });

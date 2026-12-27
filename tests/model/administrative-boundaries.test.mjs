@@ -17,6 +17,7 @@ import {
   canShare,
 } from "../../src/editor/geometry/geometry.js";
 import { inspectMap } from "../../src/editor/validation/map-check.js";
+import { propertyView } from "../../src/editor/model/properties.js";
 import {saveObjectAsLayer} from '../../src/editor/model/project-layers.js';
 import {
   adminLevel,
@@ -30,6 +31,8 @@ import {
   maintainAdministrativeBoundaries,
   primeAdministrativeTopology,
   isAdministrativePlace,
+  administrativePlaceMembers,
+  ADMIN_RELATION,
 } from "../../src/editor/model/administrative-boundaries.js";
 
 const line = (p, points, level = 8, extra = {}) =>
@@ -64,6 +67,33 @@ const square = (p) => [
   ]),
 ];
 
+test("administrative relation selection resolves every node member once", () => {
+  const p = createProject();
+  const owner = place(p, 10, 10, "主地名");
+  const centre = addFeature(p, "cafe", [{ x: 20, y: 20 }], { name: "行政中心" });
+  p.nodes["raw-node"] = { x: 30, y: 30 };
+  const relation = {
+    id: "admin-many-points",
+    type: "boundary",
+    tags: { type: "boundary", boundary: "administrative", admin_level: "8" },
+    extensions: { administrative: { placeId: owner.id } },
+    members: [
+      { type: "node", ref: owner.nodes[0], role: "label" },
+      { type: "node", ref: centre.nodes[0], role: "admin_centre" },
+      { type: "node", ref: "raw-node", role: "" },
+      { type: "node", ref: owner.nodes[0], role: "label" },
+    ],
+  };
+  const members = administrativePlaceMembers(p, relation);
+  assert.deepEqual(new Set(members.map((member) => member.nodeId)),
+    new Set([owner.nodes[0], centre.nodes[0], "raw-node"]));
+  assert.equal(members.filter((member) => member.nodeId === owner.nodes[0]).length, 1);
+  assert.equal(members.find((member) => member.nodeId === centre.nodes[0]).feature.id, centre.id);
+  assert.equal(members.find((member) => member.nodeId === "raw-node").feature, null);
+  assert.deepEqual(administrativePlaceMembers(p, { type: ADMIN_RELATION, a: owner.id, b: "edge" })
+    .map((member) => member.nodeId), [owner.nodes[0]]);
+});
+
 test("admin1–10 defaults and explicit overrides support custom text layers", () => {
   const p = createProject();
   assert.equal(adminLevel(addFeature(p, "label_country", [{ x: 0, y: 0 }])), 2);
@@ -78,6 +108,22 @@ test("admin1–10 defaults and explicit overrides support custom text layers", (
   setAdminRelation(p,another,edge,true);
   assert.equal(adminBoundaries(p,another).length,1);
   for (let n = 1; n <= 10; n++) assert.ok(boundaryCategory(n));
+});
+test("an administrative relation linked by its label node counts despite a stale place id", () => {
+  const p = createProject();
+  const target = place(p, 50, 50, "测试", 6);
+  const edge = line(p, [[0, 0], [100, 0]], 6);
+  p.relations.push({
+    id: "stale-admin",
+    type: "boundary",
+    tags: { type: "boundary", boundary: "administrative" },
+    members: [
+      { type: "node", ref: target.nodes[0], role: "label" },
+      { type: "way", ref: edge.id, role: "outer" },
+    ],
+    extensions: { administrative: { placeId: "old-place-id" } },
+  });
+  assert.deepEqual(adminBoundaries(p, target).map((feature) => feature.id), [edge.id]);
 });
 test("a boundary level belongs to its specific layer, ignoring stale tags retained by a layer transfer", () => {
   const p = createProject(),
@@ -142,7 +188,7 @@ for (const [shape, expected] of [
     assert.equal(members.length, shape === "shared-end" ? 1 : 2);
     for (const f of members) {
       assert.equal(f.name, "原边界");
-      assert.equal(f.properties.description, "保留");
+      assert.equal(f.properties?.description ?? propertyView(f).description, "保留");
       assert.equal(f.style.opacity, 0.4);
     }
     for (const id of originals) assert.ok(p.nodes[id]);

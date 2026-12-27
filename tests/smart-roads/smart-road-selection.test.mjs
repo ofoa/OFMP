@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { webcrypto } from 'node:crypto';
 import { addFeature, createProject } from "../../src/editor/model/model.js";
+import { propertyView } from "../../src/editor/model/properties.js";
 import { deriveSmartProject } from "../../src/smart-roads/model/derived-project.js";
 import { connectSmartRoadCrossings } from "../../src/smart-roads/model/smart-topology.js";
 import { smartSourceAt } from "../../src/smart-roads/model/selection.js";
@@ -51,7 +52,7 @@ test('new smart roads have two adjacent opposite carriageways and keep both save
   const scene = deriveSmartProject(project);
   const main = scene.features.filter((feature) => feature.extensions?.smartPart?.role === 'main');
   assert.equal(main.length, 2);
-  assert.deepEqual(new Set(main.map((feature) => feature.properties.oneway)), new Set(['yes', '-1']));
+  assert.deepEqual(new Set(main.map((feature) => propertyView(feature).oneway)), new Set(['yes', '-1']));
   const forward = main.find((feature) => feature.extensions.smartPart.band === 'forward');
   const backward = main.find((feature) => feature.extensions.smartPart.band === 'backward');
   assert.equal(project.nodes[forward.nodes[0]].y - forward.style.widthM / 2, 100);

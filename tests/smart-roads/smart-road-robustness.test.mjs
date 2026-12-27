@@ -21,7 +21,7 @@ import {
 import { planPaint } from "../../src/editor/render/paint-plan.js";
 import { drawingRoadProfile } from "../../src/smart-roads/model/profile.js";
 import { crossingLocations } from "../../src/editor/model/crossing-location.js";
-import { rememberDefaults } from "../../src/editor/model/properties.js";
+import { rememberDefaults, setProperty } from "../../src/editor/model/properties.js";
 import { atDistance, measure } from "../../src/editor/geometry/line-math.js";
 import { findSnap } from "../../src/editor/geometry/geometry.js";
 
@@ -90,7 +90,7 @@ test('new smart drawings always use the undivided form and retain auxiliary sett
   p.defaults.primary = { smartRoad: { mode: 'oneway', forwardWidth: 9, sideRight: true } };
   assert.equal(drawingRoadProfile(p, 'primary', 14).sideRight, true);
   f.category = 'trunk_link';
-  f.properties.oneway = '-1';
+  setProperty(f, 'oneway', '-1');
   rememberDefaults(p, f);
   assert.equal(
     p.defaults.trunk_link.properties.oneway,

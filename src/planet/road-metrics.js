@@ -1,4 +1,4 @@
-import { isRoad } from '../editor/model/catalog.js';
+import { isRoad } from '../editor/model/catalog.js';import { detachFeature } from '../editor/model/detach.js';
 
 const profileLengths = [
   'forwardWidth', 'backwardWidth', 'medianWidth', 'sideWidth', 'sideGap',
@@ -89,12 +89,23 @@ export function roadMetricsForSave(project, originalById) {
   const features = project.features.map(feature => {
     const scale = planetRoadEditorScale(project, feature);
     if (scale === 1) return feature;
-    const portable = structuredClone(feature);
+    const portable = detachFeature(feature, { shape: 'runtime' });
     transformRoadMetrics(portable, 1 / scale, originalById?.get(feature.id), physicalValue);
     authored = true;
     return portable;
   });
-  return authored ? { ...project, features, extensions: { ...project.extensions, planetRoadMetricsAuthored: true } } : project;
+  if (!authored) return project;
+  const result = { ...project, features, extensions: { ...project.extensions, planetRoadMetricsAuthored: true } };
+  // Spreading loses the hidden runtime marker, but the feature handles still
+  // carry the live raw tag shape. Keep the marker so the save boundary does not
+  // treat them as detached file/tool records.
+  if (Object.hasOwn(project, '__runtimeLayered'))
+    Object.defineProperty(result, '__runtimeLayered', {
+      value: true,
+      enumerable: false,
+      configurable: true,
+    });
+  return result;
 }
 
 export function materializeWorkspaceRoadMetrics(project) {

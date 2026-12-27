@@ -72,6 +72,13 @@ html.android-editor {
   font-size: 14px;
   border-radius: 7px;
 }
+.android-editor body .layers > .layer-filter {
+  grid-row: 2;
+}
+.android-editor body .layers > .layer-filter button {
+  min-height: 34px;
+  font-size: 12px;
+}
 .android-editor body .layers #layerList {
   padding-inline: 6px;
   overscroll-behavior: contain;
@@ -1010,6 +1017,7 @@ html.android-editor {
 }
 .android-editor body.planet-overview .layers > .layer-filter { display: none; }
 .android-editor body.planet-overview .android-layer-columns > .android-layer-categories { display: none; }
+.android-editor body.planet-overview .layers > .layer-filter { display: none; }
 .android-editor body.planet-overview .android-layer-columns > #layerList {
   display: block;
   height: 100%;

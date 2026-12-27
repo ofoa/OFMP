@@ -2,7 +2,13 @@ import '../../vendor/polygon-clipping.js';
 import '../../vendor/clipper.js';
 import { allNodes, ringPoints, clearUnusedNodes } from './rings.js';
 import { uid } from '../model/model.js';
-import { validArea } from './topology.js';
+import { ringCrossings, validArea } from './topology.js';
+import { areaRings } from './area-rings.js';
+import { pointInPolygon } from './line-math.js';
+import { addFeatures } from '../runtime/feature-adapter.js';
+import { detachFeature } from '../model/detach.js';
+import { pruneAdministrativeRelations } from '../model/administrative-semantics.js';
+import { migrateLegacyMultipolygonHoles } from '../relation/multipolygon.js';
 const clip = globalThis.polygonClipping;
 export const areaGeometry = (p, f) => ringPoints(p, f).map((r) => r.map((q) => [q.x, q.y]));
 
@@ -85,16 +91,17 @@ export function applyAreaParts(p, parts, { keepOriginals = false, sourceIds = pa
   }
   const removed = new Set(keepOriginals ? [] : sourceIds);
   p.features = p.features.filter((f) => !removed.has(f.id));
-  p.features.push(...copies);
-  p.relations = p.relations.filter((r) => !removed.has(r.a) && !removed.has(r.b));
+  const inserted = addFeatures(p, copies);
+  p.relations = pruneAdministrativeRelations(p, removed);
+  migrateLegacyMultipolygonHoles(p);
   clearUnusedNodes(p);
-  return copies;
+  return inserted;
 }
 
 export function applyAreaResult(p, ids, result, { keepOriginals = false, preserveIds = [] } = {}) {
   const source = p.features.find((f) => f.id === ids[0]);
   if (!source) throw Error('主体对象已不存在');
-  const template = structuredClone(source),
+  const template = detachFeature(source, { shape: 'runtime' }),
     preserved = new Set(keepOriginals ? ids : preserveIds),
     removed = new Set(ids.filter((id) => !preserved.has(id)));
   delete template.extensions?.svgSource;
@@ -105,19 +112,35 @@ export function applyAreaResult(p, ids, result, { keepOriginals = false, preserv
   ));
   // Related metadata on the principal object survives; consumed geometry does not.
   p.features = p.features.filter((f) => !removed.has(f.id));
-  p.features.push(...copies);
-  p.relations = p.relations.filter((r) => !removed.has(r.a) && !removed.has(r.b));
+  const inserted = addFeatures(p, copies);
+  p.relations = pruneAdministrativeRelations(p, removed);
+  migrateLegacyMultipolygonHoles(p);
   clearUnusedNodes(p);
-  return copies;
+  return inserted;
 }
-export function holePreview(p, f, points) {
-  if (!f || f.geometry !== 'polygon') throw Error('请选择一个面');
-  if (points.length < 3 || !validArea([points])) throw Error('孔洞至少需要三个节点，且不能自交');
-  const hole = points.map((q) => [q.x, q.y]),
-    area = areaGeometry(p, f);
-  if (clip.difference([hole], area).length) throw Error('孔洞必须完整位于面的填充区域内');
-  const result = clip.difference(area, [hole]);
-  if (result.length !== 1 || result[0].length !== (f.holes?.length || 0) + 2)
-    throw Error('孔洞不能接触外边界或已有孔洞；裁开区域请使用相减');
-  return result.map((poly) => poly.map((r) => r.slice(0, -1).map(([x, y]) => ({ x, y }))));
+/**
+ * A drawn ring may become an inner hole (inside an existing outer) or a new
+ * disconnected outer area, as long as it does not touch or cross an existing
+ * boundary. Role assignment is left to updateMultipolygon().
+ */
+export function holePreview(p, target, points) {
+  if (!target) throw Error('请选择一个面');
+  if (points.length < 3 || !validArea([points])) throw Error('边界至少需要三个节点，且不能自交');
+  const cleanRing = (ring) => {
+    if (ring.length < 2) return ring;
+    const first = ring[0],
+      last = ring.at(-1);
+    return first.x === last.x && first.y === last.y ? ring.slice(0, -1) : ring;
+  };
+  const ring = cleanRing(points.map(({ x, y }) => ({ x, y })));
+  const rings = areaRings(p, target)
+    .map(({ nodes }) => cleanRing(nodes.map((id) => p?.nodes?.[id]).filter(Boolean)))
+    .filter((points) => points.length >= 3);
+  for (const existing of rings) {
+    if (ringCrossings([ring, existing], true, 1).length)
+      throw Error('新边界不能与现有边界相交');
+    if (existing.every((point) => pointInPolygon(point, ring)))
+      throw Error('新边界不能包住已有边界');
+  }
+  return [ring.map(({ x, y }) => [x, y])];
 }

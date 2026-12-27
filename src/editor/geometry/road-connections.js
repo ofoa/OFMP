@@ -8,6 +8,12 @@ import { persistentSmartPart, smartMemberViews } from '../../smart-roads/model/s
 import { simplifyPolylinePoints } from './simplify.js';
 import { autoSimplifyTolerance } from '../state/settings.js';
 import { drivingSide } from '../model/driving-side.js';
+import { readView } from '../entities/tag-keys.js';
+
+// 派生智能分带的语义只在 properties 视图里，这里刻意读作者视图；确认所有
+// 派生分支都携带 tags 后再改回 read。
+const ONEWAY_VIEW = { kind: 'tag', key: 'oneway' };
+const DRIVING_SIDE_VIEW = { kind: 'tag', key: 'driving_side' };
 
 const EPSILON = 1e-6;
 const ROAD_ORDER = [
@@ -23,8 +29,8 @@ const ROAD_ORDER = [
 ];
 
 const pointsOf = (project, feature) => feature.nodes.map((id) => project.nodes[id]).filter(Boolean);
-const oneWay = (feature) => ['yes', '-1'].includes(feature?.properties?.oneway);
-const flowSign = (feature) => (feature.properties?.oneway === '-1' ? -1 : 1);
+const oneWay = (feature) => !!feature && ['yes', '-1'].includes(readView(feature, ONEWAY_VIEW));
+const flowSign = (feature) => (readView(feature, ONEWAY_VIEW) === '-1' ? -1 : 1);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const inView = (point, view) =>
   !view || (point.x >= view.x && point.x <= view.x + view.w && point.y >= view.y && point.y <= view.y + view.h);
@@ -324,7 +330,7 @@ export function addConnectors(project, preview, options = {}) {
       );
     const feature = addFeature(project, categoryId, points, {
       style: Number(options.width) > 0 ? { widthM: Number(options.width) } : {},
-      properties: { oneway: 'yes', driving_side: item.from.properties?.driving_side || '' },
+      properties: { oneway: 'yes', driving_side: readView(item.from, DRIVING_SIDE_VIEW) || '' },
       extensions: {
         generatedConnection: { radius: Number(options.radius) || 18, precision: Number(options.precision) || 2 },
       },
@@ -346,7 +352,10 @@ export function addRoundabout(project, center, radius, options = {}) {
   const result = addFeature(project, categoryId, points, {
     ...(road ? {
       style: Number(options.width) > 0 ? { widthM: Number(options.width) } : {},
-      properties: { oneway: options.direction === '-1' || (!options.direction && drivingSide(project) === 'right') ? '-1' : 'yes', junction: 'roundabout' },
+      // `oneway` is a declared tag field and is mirrored into tags by
+      // ensureProperties. `junction` is a free OSM tag, so it belongs in tags.
+      properties: { oneway: options.direction === '-1' || (!options.direction && drivingSide(project) === 'right') ? '-1' : 'yes' },
+      tags: { junction: 'roundabout' },
     } : {}),
     extensions: {
       circle: { center: { ...center }, radius, precisionDegrees: 360 / points.length },
