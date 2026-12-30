@@ -507,6 +507,36 @@ dialog,
 dialog::backdrop {
   background: #080e1480;
 }
+#cityStatistics {
+  width: min(460px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  box-sizing: border-box;
+  padding: 18px 22px;
+}
+#cityStatistics[open] { display: flex; flex-direction: column; gap: 12px; }
+#cityStatistics h2, #cityStatistics p, #cityStatistics .dialog-actions { margin: 0; }
+#cityStatistics .dialog-heading button { font-size: 20px; width: 32px; padding: 0; }
+#cityStatistics label { display: flex; align-items: center; gap: 12px; }
+#cityStatistics select { flex: 1; min-width: 0; margin: 0; }
+#cityStatistics .city-results { overflow: auto; min-height: 64px; padding-right: 8px; }
+#cityStatistics .city-results > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--studio-border);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+#cityStatistics strong { font-variant-numeric: tabular-nums; text-align: right; }
+#cityStatistics h3 { margin: 16px 0 4px; font-size: 12px; }
+@media (max-height: 800px) {
+  #cityStatistics[open] { gap: 6px; padding: 12px 16px; }
+  #cityStatistics .dialog-heading { margin-bottom: 0; }
+  #cityStatistics .city-results > div { padding: 4px 0; }
+  #cityStatistics h3 { margin-top: 10px; }
+}
 .editor-dialog {
   max-height: calc(100vh - 32px);
   overflow: hidden;

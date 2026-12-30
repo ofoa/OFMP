@@ -226,6 +226,7 @@ import {
 } from './editor/geometry/geometry.js';
 import { spatialIndex } from './editor/geometry/spatial-index.js';
 import { setupShell, showMenu, closeMenu } from './editor/ui/menus.js';
+import { showCityStatistics } from './editor/ui/city-statistics.js';
 import { showAbout, showOperationGuide } from './editor/ui/help.js';
 import { installNameGenerator } from './editor/ui/name-generator.js';
 import { nameGeneratorToggleMarkup } from './editor/ui/name-generator-markup.js';
@@ -7279,6 +7280,7 @@ function selectObjects(anchor, box, region) {
   }).map(f => f.id);
 }
 function commandEnabled(action) {
+  if (action === 'cityStatistics') return !isPlanet(project) && !localPlanetCoordinates(project) && !planetUI?.isEditing();
   if (sketchUI?.handlesCommand(action)) return sketchUI.commandEnabled(action);
   if (action === 'importTerrain') return !!window.desktop?.decodeGeoTIFF;
   if (action === 'exportTerrain') return !!project.extensions.terrainSources?.length;
@@ -7321,6 +7323,10 @@ const planetOverviewUnavailable = new Set([
   'interface:showDrawingToolbar',
 ]);
 function runCommand(action) {
+  if (action === 'cityStatistics') {
+    if (commandEnabled(action)) showCityStatistics(project, selected, saveFile, notify);
+    return;
+  }
   if (sketchUI?.handlesCommand(action)) return sketchUI.selectionCommand(action);
   if (mobile && action === 'import') return openAndroidImport();
   if (mobile && ['shortcuts', 'interface:showShortcutHints'].includes(action)) return;
