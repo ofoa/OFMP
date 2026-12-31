@@ -267,7 +267,7 @@
     "education": {
       "iconCollision": "cross",
       "iconCollisionPriority": 80,
-      "color": "#f1ecd2",
+      "color": "#ffffe5",
       "label": {
         "sizePx": 10,
         "weight": 400,
@@ -2194,7 +2194,7 @@
       }
     },
     "greenhouse_horticulture": {
-      "color": "#cdebb0",
+      "color": "#eef0d5",
       "label": {
         "sizePx": 10,
         "weight": 400,
@@ -2239,7 +2239,7 @@
       }
     },
     "flowerbed": {
-      "color": "#c8facc",
+      "color": "#cdebb0",
       "label": {
         "sizePx": 10,
         "weight": 400,
@@ -2342,7 +2342,7 @@
       "edgeColor": "#0e9b1d"
     },
     "village_green": {
-      "color": "#d2fbd4",
+      "color": "#cdebb0",
       "label": {
         "sizePx": 10,
         "weight": 400,
@@ -2635,7 +2635,7 @@
       }
     },
     "glacier": {
-      "color": "#e2ddd4",
+      "color": "#ddecec",
       "label": {
         "sizePx": 10,
         "weight": 400,
@@ -2907,7 +2907,7 @@
       "edgeColor": "#b9a99c"
     },
     "garden": {
-      "color": "#c8facc",
+      "color": "#cdebb0",
       "label": {
         "minZoom": 10,
         "sizePx": 10,
@@ -3066,7 +3066,7 @@
       "paintClass": "administrative"
     },
     "dog_park": {
-      "color": "#c8facc",
+      "color": "#d2fbd4",
       "label": {
         "minZoom": 17,
         "sizePx": 10,
@@ -3239,7 +3239,7 @@
       }
     },
     "prison": {
-      "color": "#d0d0d0",
+      "color": "#8e8e8e",
       "label": {
         "minZoom": 17,
         "sizePx": 10,
@@ -3255,10 +3255,19 @@
       "areaStrokeWidthPx": 3,
       "edgeColor": "#888888",
       "areaStrokeMinAreaPx": 75,
-      "areaStrokeOpacity": 0.329
+      "areaStrokeOpacity": 0.329,
+      "fillPattern": {
+        "type": "svg",
+        "width": 32,
+        "height": 32,
+        "background": "#8e8e8e",
+        "backgroundOpacity": 0.14,
+        "opacity": 1,
+        "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"32\" height=\"32\" viewBox=\"0 0 32 32\"><rect id=\"mapnik_workaround\" width=\"32\" height=\"32\" fill=\"none\"/><path d=\"m6.5,0 v32 m16,0 v-32\" stroke-width=\"3\" stroke=\"#8e8e8e\" opacity=\".329\"/></svg>"
+      }
     },
     "marketplace": {
-      "color": "#ffffe5",
+      "color": "#ffd6d1",
       "label": {
         "minZoom": 16,
         "sizePx": 10,
@@ -12089,6 +12098,22 @@
       "residential": [
         {
           "minZoom": 8,
+          "maxZoom": 11,
+          "style": {
+            "color": "#d0d0d0",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 12,
+          "maxZoom": 12,
+          "style": {
+            "color": "#dddddd",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 13,
           "maxZoom": 15,
           "style": {
             "areaStrokeWidthPx": 0
@@ -14387,6 +14412,22 @@
       "commercial": [
         {
           "minZoom": 8,
+          "maxZoom": 11,
+          "style": {
+            "color": "#d0d0d0",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 12,
+          "maxZoom": 12,
+          "style": {
+            "color": "#dddddd",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 13,
           "maxZoom": 15,
           "style": {
             "areaStrokeWidthPx": 0
@@ -14405,6 +14446,22 @@
       "retail": [
         {
           "minZoom": 8,
+          "maxZoom": 11,
+          "style": {
+            "color": "#d0d0d0",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 12,
+          "maxZoom": 12,
+          "style": {
+            "color": "#dddddd",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 13,
           "maxZoom": 15,
           "style": {
             "areaStrokeWidthPx": 0
@@ -14423,6 +14480,22 @@
       "industrial": [
         {
           "minZoom": 8,
+          "maxZoom": 11,
+          "style": {
+            "color": "#d0d0d0",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 12,
+          "maxZoom": 12,
+          "style": {
+            "color": "#dddddd",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 13,
           "maxZoom": 15,
           "style": {
             "areaStrokeWidthPx": 0
@@ -14441,8 +14514,17 @@
       "education": [
         {
           "minZoom": 10,
+          "maxZoom": 11,
+          "style": {
+            "color": "#d0d0d0",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 12,
           "maxZoom": 12,
           "style": {
+            "color": "#dddddd",
             "areaStrokeWidthPx": 0
           }
         },
@@ -14459,8 +14541,17 @@
       "university": [
         {
           "minZoom": 10,
+          "maxZoom": 11,
+          "style": {
+            "color": "#d0d0d0",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 12,
           "maxZoom": 12,
           "style": {
+            "color": "#dddddd",
             "areaStrokeWidthPx": 0
           }
         },
@@ -14477,8 +14568,17 @@
       "college": [
         {
           "minZoom": 10,
+          "maxZoom": 11,
+          "style": {
+            "color": "#d0d0d0",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 12,
           "maxZoom": 12,
           "style": {
+            "color": "#dddddd",
             "areaStrokeWidthPx": 0
           }
         },
@@ -14495,8 +14595,17 @@
       "kindergarten": [
         {
           "minZoom": 10,
+          "maxZoom": 11,
+          "style": {
+            "color": "#d0d0d0",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 12,
           "maxZoom": 12,
           "style": {
+            "color": "#dddddd",
             "areaStrokeWidthPx": 0
           }
         },
@@ -14540,6 +14649,22 @@
       "marketplace": [
         {
           "minZoom": 10,
+          "maxZoom": 11,
+          "style": {
+            "color": "#d0d0d0",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 12,
+          "maxZoom": 12,
+          "style": {
+            "color": "#dddddd",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 13,
           "maxZoom": 15,
           "style": {
             "areaStrokeWidthPx": 0
@@ -15022,8 +15147,17 @@
       "hospital_area": [
         {
           "minZoom": 10,
+          "maxZoom": 11,
+          "style": {
+            "color": "#d0d0d0",
+            "areaStrokeWidthPx": 0
+          }
+        },
+        {
+          "minZoom": 12,
           "maxZoom": 12,
           "style": {
+            "color": "#dddddd",
             "areaStrokeWidthPx": 0
           }
         }
