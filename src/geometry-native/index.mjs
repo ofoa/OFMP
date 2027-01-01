@@ -1,6 +1,6 @@
 let engine = null;
 export const nativeRailwayStats={fits:0,evaluations:0};
-export const nativeStationStats = { fits: 0, narrowings: 0 };
+export const nativeStationStats = { fits: 0, narrowings: 0, attempts: 0 };
 export function nativeStationNarrowing(span, value, height, radius, rate) {
   if (!nativeGeometryStats.enabled || !engine?._station_narrowing) return undefined;
   const pointer = engine._malloc(38 * 8);
@@ -26,7 +26,18 @@ export function nativeStationOptimize({ values, curvature, lengths, targets, lim
   if (!pointer) return null;
   try {
     engine.HEAPF64.set(data, pointer / 8);
-    if (!engine._station_optimize(pointer, data.length)) return null;
+    nativeStationStats.attempts++;
+    if (!engine._station_optimize(pointer, data.length)) {
+      // Diagnostics for the rejection path: the C++ side refuses malformed
+      // shapes and non-finite values, and a silent fall back to the JS solver
+      // costs an order of magnitude more time.
+      nativeStationStats.rejected = {
+        segments: lengths.length, count: values.length, length: data.length,
+        bounded: Number.isFinite(limit),
+        finite: data.every(Number.isFinite),
+      };
+      return null;
+    }
     nativeStationStats.fits++;
     return Array.from(engine.HEAPF64.subarray(pointer / 8 + 9, pointer / 8 + 9 + values.length));
   } finally { engine._free(pointer); }

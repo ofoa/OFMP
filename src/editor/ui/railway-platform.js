@@ -155,7 +155,11 @@ export function installRailwayPlatform(api) {
     const task = queuedSolve;
     queuedSolve = null;
     if (task.scope !== previewScope || !armed) return;
-    if (workerUnavailable || !task.pick.second) {
+    // A single-host (side) platform solves without the second rail, but the
+    // solver is the same expensive search.  It used to run synchronously on the
+    // pointer path and froze the editor for several hundred milliseconds per
+    // move; only fall back to the main thread when the worker is unavailable.
+    if (workerUnavailable) {
       completePreview(task, previewPlatformPlan(task.project, task.pick, task.options, null, task.rails));
       return;
     }
@@ -192,7 +196,7 @@ export function installRailwayPlatform(api) {
     const newContext = workerContext !== task.rails;
     const context = newContext ? planningContext(task.project, task.rails, platformFeatures) : null;
     const { first, second, ...pick } = task.pick;
-    worker.postMessage({ id: task.id, context, pick: { ...pick, first: first.id, second: second.id }, options: task.options });
+    worker.postMessage({ id: task.id, context, pick: { ...pick, first: first.id, second: second?.id ?? null }, options: task.options });
     workerContext = task.rails;
   }
   function workerFailed(task) {
