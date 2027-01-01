@@ -1203,6 +1203,25 @@ function compactMobileScene() {
     mobileMapSize = { project, dense: Object.keys(project.nodes).length >= 60000 };
   return mobileMapSize.dense || project.features.length >= 4000;
 }
+// Subpixel coordinate rounding keeps the SVG path strings of a dense scene
+// short. It is paint-only: edits, snapping, exports and hit tests keep reading
+// model coordinates. Mobile already used it; a desktop scene with tens of
+// thousands of nodes spends most of a zoom frame parsing and painting those
+// strings, so the same rounding applies once a project is dense enough.
+let sceneDensityProject = null;
+let sceneDensityDense = false;
+function denseScene() {
+  if (sceneDensityProject !== project) {
+    sceneDensityProject = project;
+    sceneDensityDense = project.features.length >= 2000 ||
+      Object.keys(project.nodes).length >= 15000;
+  }
+  return sceneDensityDense;
+}
+function scenePathPrecision(renderScale) {
+  if (!compactMobileScene() && !denseScene()) return 0;
+  return 10 ** Math.ceil(Math.log10(renderScale * 1024));
+}
 function clearCameraTransform() {
   if (map.style.transform) map.style.removeProperty('transform');
   $('cameraInput').setAttribute('visibility', 'hidden');
@@ -1339,6 +1358,7 @@ function requestCameraScene() {
     options: {
       revision: rev, smartRevision: rev, geometryRevision, terminalRevision: terminalGeometryRevision,
       scale: renderScale, layoutScale: zoomLevels.layoutScale, viewport: box, labels: showLabels,
+      pathPrecision: scenePathPrecision(renderScale),
       partitionRoadBands: deferCameraDetail() && frame.w === paintedView?.w && frame.h === paintedView.h,
       labelDraft: labelEditor ? { id: labelEditor.id, name: draftValue?.trim() ? draftValue : '\u200b' } : null,
       ...editorPaintOptions(),
@@ -2014,7 +2034,7 @@ function renderFrame() {
       returnMarkup: false,
       // Limit the SVG's decimal coordinate strings to subpixel precision.
       // This is paint-only, so edits, snapping and exports use model values.
-      pathPrecision: compactMobileScene() ? 10 ** Math.ceil(Math.log10(renderScale * 1024)) : 0,
+      pathPrecision: scenePathPrecision(renderScale),
       sceneParts: parts => {
         const underlay = $('sceneUnderlay');
         const bottom = parts.bottom;
