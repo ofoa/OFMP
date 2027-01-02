@@ -74,6 +74,10 @@ for (let attempt = 0; attempt < 120; attempt++) {
 }
 if (!projectReady) { socket.close(); child.kill(); throw new Error('project did not open in the editor'); }
 process.stderr.write('[perf] project open\n');
+if (process.env.OFMP_HIDE_REFERENCE === '1')
+  await evaluate(`document.getElementById('referenceScene').style.display='none'`);
+if (process.env.OFMP_HIDE_SCENE === '1')
+  await evaluate(`document.getElementById('scene').style.display='none'`);
 const summary = await evaluate('window.__ofmpPerformanceSummary()');
 
 const metrics = async () => Object.fromEntries(
@@ -263,6 +267,11 @@ await scenario('pan-ref-off', () => drag(24));
 await setReferences(true);
 await sleep(600);
 await zoomPair('ref-on-again');
+if (process.env.OFMP_DEEP_ZOOM === '1') {
+  await resetView();
+  await scenario('deep-zoom', () => wheel(12, -100, 140));
+  await scenario('deep-zoom-out', () => wheel(12, 100, 140));
+}
 
 console.log(JSON.stringify({ summary, results }, null, 1));
 socket.close();
