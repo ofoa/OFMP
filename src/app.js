@@ -187,6 +187,7 @@ import { prepareCameraScene, updateRetainedScene, updateSVGContents, hasRendered
 import { CameraRenderer } from './editor/render/camera-client.js';
 import { sceneGestureOptions } from './editor/render/gesture-options.js';
 import { referenceMarkup, updateReferenceImage } from './editor/render/reference.js';
+import { createReferenceRefreshScheduler } from './editor/render/reference-refresh.js';
 import { installSelectionTools } from './editor/ui/selection-tools.js';
 import { editorToolIcon, installToolToolbar } from './editor/ui/tool-toolbar.js';
 import { installTouchToolbar } from './editor/ui/touch-toolbar.js';
@@ -1606,6 +1607,19 @@ function isLargeVectorReference(ref) {
     (ref.svgMarkup?.length || ref.data.length) >= 400000
   );
 }
+// Reference previews are paint caches, not a reason to rebuild the editor
+// scene. Rebuilding #referenceScene while zooming replaces decoded <image>
+// nodes with unparsed markup, which flashes the basemap blank, so completion
+// notifications patch the persistent reference layer in place instead.
+const scheduleReferenceLayerRefresh = createReferenceRefreshScheduler({
+  isPlanet: () => isPlanet(project),
+  refreshReferences: () => renderReferenceLayer(),
+  redrawScene: () => {
+    renderedReferences = null;
+    lastSceneKey = '';
+    scheduleRender();
+  },
+});
 function queueVectorReferencePreview(ref) {
   if (!isLargeVectorReference(ref) || assetURLs.hasRuntimePreview(ref) ||
       vectorPreviewFailures.get(ref.id) === ref.data) return null;
@@ -1630,18 +1644,13 @@ function queueVectorReferencePreview(ref) {
         });
         if (blob && project.references.includes(ref) && ref.data === source) {
           assetURLs.setRuntimePreview(ref, blob);
-          renderedReferences = null;
-          lastSceneKey = '';
-          scheduleRender();
+          scheduleReferenceLayerRefresh();
         }
       } catch (error) {
         // A preview is an editor-only optimisation.  Keep the original vector
         // visible when a malformed SVG cannot be rasterised.
         console.warn('无法生成 SVG 编辑预览', error);
         vectorPreviewFailures.set(ref.id, source);
-        renderedReferences = null;
-        lastSceneKey = '';
-        scheduleRender();
       } finally {
         const job = vectorPreviewJobs.get(ref.id);
         if (job?.source === source) vectorPreviewJobs.delete(ref.id);
@@ -1690,9 +1699,7 @@ function queueRasterReferencePreview(ref) {
       return;
     }
     rasterPreviewTiers.set(ref.id, { source, tiers });
-    renderedReferences = null;
-    lastSceneKey = '';
-    scheduleRender();
+    scheduleReferenceLayerRefresh();
   })().catch(() => {}).finally(() => rasterPreviewJobs.delete(ref.id));
   rasterPreviewJobs.set(ref.id, job);
 }
@@ -1757,7 +1764,7 @@ function renderReferenceLayer() {
   if (refreshedReferenceProject !== project || svgSourceChanged) {
     const owner=project;
     refreshSVGReferences(project, visible,(reference,data)=>planetUI.materializeLocalSVG(reference,data).then(result=>{
-      if(project===owner){renderedReferences=null;lastSceneKey='';scheduleRender()}
+      if(project===owner)scheduleReferenceLayerRefresh();
       return result;
     }));
     refreshedReferenceProject = project;
