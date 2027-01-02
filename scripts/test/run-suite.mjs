@@ -201,7 +201,8 @@ const files = [
   "tests/geometry/platform-drag-performance-current.test.mjs",
   "tests/planet/editor-graticule-current.test.mjs",
   "tests/geometry/station-curve-native-current.test.mjs",
-  "tests/geometry/path-query-native-current.test.mjs"
+  "tests/geometry/path-query-native-current.test.mjs",
+  "tests/render/lightweight-camera-preview.test.mjs"
 ];
 const run = args => {
   const result = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit" });

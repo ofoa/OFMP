@@ -1197,6 +1197,7 @@ let cameraEpoch = 0, cameraRenderer = null, cameraRequested = null, cameraWorker
 // the gesture has settled. `cameraSceneCoarse` describes the scene that is
 // currently requested or painted, and is part of the scene key.
 var cameraSceneCoarse = false;
+var cameraScenePreview = false;
 var cameraDetailPending = false;
 var cameraDetailTimer = null;
 const sameView = (a, b) => a && b && ['x', 'y', 'w', 'h'].every(key => a[key] === b[key]);
@@ -1281,7 +1282,7 @@ function sceneKeyFor(box, frame) {
     showLabels, $('grid').checked, visibleContinuationReplacement()?.id || '', continuing?.atStart ? 1 : 0,
     labelDraftKey, editorPaintOptions().railwayLockMode,
     drag?.moved && drag.type !== 'pan' ? drag.renderToken : 0,
-    cameraSceneCoarse ? 'coarse' : 'detail'].join(':');
+    cameraScenePreview ? 'preview' : cameraSceneCoarse ? 'coarse' : 'detail'].join(':');
 }
 function measureCameraStage(name, start, end = performance.now()) {
   const label = `ofmp:camera-${name}`;
@@ -1319,7 +1320,9 @@ async function publishCameraScene(job, parts, timings) {
     lastSceneKey = job.sceneKey;
     renderSceneGrid(job.packet.options.scale);
     if (sample) sample.svgPublishMs = measureCameraStage('svg-publish', publishStart);
-    if (cameraIdleTimer === null && drag?.type !== 'pan') {
+    if (job.preview) {
+      if (cameraIdleTimer === null && drag?.type !== 'pan') finishCameraPreview();
+    } else if (cameraIdleTimer === null && drag?.type !== 'pan') {
       if (job.coarse) {
         // The cheap frame is on screen. The full-detail pass waits for a short
         // pause so a continuous zoom only pays for the cheap frames.
@@ -1346,13 +1349,20 @@ function requestCameraScene() {
   if (!cameraFramePending || isPlanet(project)) return;
   const renderScale = scale(), layout = styleLayoutScale(project, renderScale, zoomLevels.layoutScale, revision);
   const moving = cameraIdleTimer !== null || drag?.type === 'pan';
-  // A layout band change publishes a cheap frame first (no labels, no arrows)
-  // so the new scale lands within one frame; the full-detail pass follows from
-  // publishCameraScene once the gesture is idle.
+  // Once a wheel gesture has chosen the lightweight vector pass, stay in it
+  // until a normal render (an edit, selection or explicit view change). The
+  // previous gesture's preview is already cheap to transform; switching back
+  // to fused casings, junction masks and label layouts on idle made the last
+  // notch stall for 30–100 ms just as the view settled.
+  const preview = deferCameraDetail() && (moving || cameraScenePreview) && !!lastSceneKey;
+  // A non-preview layout band change publishes a cheap frame first (no labels,
+  // no arrows); its full-detail pass follows from publishCameraScene once the
+  // gesture is idle.
   const bandChange = paintedLayoutScale != null && paintedLayoutScale !== layout;
   const coarse = bandChange && !cameraDetailPending;
   cameraSceneCoarse = coarse;
-  if (deferCameraDetail() && moving && lastSceneKey &&
+  cameraScenePreview = preview;
+  if (!preview && deferCameraDetail() && moving && lastSceneKey &&
       !sceneNeedsRefresh(retainedSceneWindow, view, paintedLayoutScale, layout)) {
     // Keep the current SVG in place during a gesture when it already covers
     // the view at this detail level. The idle callback requests exact scale.
@@ -1390,13 +1400,14 @@ function requestCameraScene() {
       revision: rev, smartRevision: rev, geometryRevision, terminalRevision: terminalGeometryRevision,
       scale: renderScale, layoutScale: zoomLevels.layoutScale, viewport: box,
       labels: showLabels && !coarse, arrows: !coarse,
+      lightweightPreview: preview,
       pathPrecision: scenePathPrecision(renderScale),
       partitionRoadBands: deferCameraDetail() && frame.w === paintedView?.w && frame.h === paintedView.h,
       labelDraft: labelEditor ? { id: labelEditor.id, name: draftValue?.trim() ? draftValue : '\u200b' } : null,
       ...editorPaintOptions(),
     },
   };
-  cameraRequested = { frame, window: box, project: owner, revision: rev, sourceValid, valid, sceneKey, packet, layout, coarse };
+  cameraRequested = { frame, window: box, project: owner, revision: rev, sourceValid, valid, sceneKey, packet, layout, coarse, preview };
   cameraWorker().request(cameraRequested);
 }
 function cameraWorker() {
@@ -1448,7 +1459,7 @@ function previewCamera() {
     if (!isPlanet(project) && rasterDetails.sources.size) renderReferenceLayer();
     finishCameraPreview();
     requestCameraScene();
-  }, 110);
+  }, 180);
   if (renderRequest !== null && lastSceneKey && (!drag || drag.type === 'pan')) {
     cancelAnimationFrame(renderRequest);
     renderRequest = null;
@@ -1479,24 +1490,25 @@ function previewCamera() {
         }
       }
       const zooming = deferCameraDetail() && retainedSceneWindow?.screenW !== view.w;
-      let delay = 0;
-      // Coalesce wheel bursts, with a deadline for zooming out past the
-      // preview. Pans continue requesting a fresh window near the edge.
       if (zooming) {
-        const now = performance.now();
-        cameraZoomQueueStarted ??= now;
-        delay = paintedCameraCoversView() ? 65 : Math.max(0, Math.min(65, 220 - (now - cameraZoomQueueStarted)));
-      }
-      if (cameraSceneTask !== null && (zooming || cameraZoomQueueStarted !== null)) {
-        clearTimeout(cameraSceneTask);
-        cameraSceneTask = null;
-      }
-      if (cameraSceneTask === null) cameraSceneTask = setTimeout(() => {
-        cameraSceneTask = null;
+        // Keep one lightweight vector refresh queued while notches arrive.
+        // Its plain strokes stay cheap under the CSS transform. The idle
+        // timer settles that preview; the next normal render restores the
+        // complete fused casing, junction and label cartography.
+        if (cameraSceneTask === null) cameraSceneTask = setTimeout(() => {
+          cameraSceneTask = null;
+          if (planetUI?.isEditing()) planetUI.refreshCamera();
+          requestCameraScene();
+        }, 45);
         cameraZoomQueueStarted = null;
-        if (planetUI?.isEditing()) planetUI.refreshCamera();
-        requestCameraScene();
-      }, delay);
+      } else if (cameraSceneTask === null) {
+        cameraSceneTask = setTimeout(() => {
+          cameraSceneTask = null;
+          cameraZoomQueueStarted = null;
+          if (planetUI?.isEditing()) planetUI.refreshCamera();
+          requestCameraScene();
+        }, 0);
+      }
     }
     updateCameraScale(scale(), zoomLevels.layoutScale);
     refreshPlatformPreview();
@@ -2012,6 +2024,7 @@ function render() {
   if (cameraIdleTimer !== null) clearTimeout(cameraIdleTimer);
   cameraSceneTask = cameraIdleTimer = null;
   cameraZoomQueueStarted = null;
+  cameraScenePreview = false;
   cameraEpoch++;
   if (cameraRenderer?.source && cameraRenderer.source.project !== project) {
     cameraRenderer.close();

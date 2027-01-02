@@ -761,6 +761,7 @@ function drawProject(
     appendingPoints = false,
     flushSmartDraftEnds = false,
     vectorClips = false,
+    lightweightPreview = false,
   } = {},
 ) {
   const originalVisible = visible;
@@ -800,12 +801,21 @@ function drawProject(
   // `undefined === undefined` is true.  Without the explicit cache guard a
   // normal non-cached render treated the absent entry as a hit and attempted
   // to read `scene` from null, breaking all model/visual rendering tests.
-  if (previous && previous.key === smartKey) smartProject = previous.scene;
+  if (lightweightPreview) {
+    // The lightweight pass paints the source centre lines directly. Deriving
+    // lane surfaces and their smart scene only to discard it would spend
+    // ~10 ms of worker time on every camera preview.
+    smartProject = sourceProject;
+  } else if (previous && previous.key === smartKey) smartProject = previous.scene;
   else {
     smartProject = deriveSmartProject(sourceProject, smartKey);
     if (cache && smartKey !== undefined) smartRenderCache.set(owner, { key: smartKey, scene: smartProject });
   }
-  p = displayCarriageways(smartProject, layoutScale);
+  // Camera gestures can use a plain centreline camera scene. The full display
+  // derives lane surfaces, junction fills, fused casings and masks below;
+  // keeping that detail out of zoomed views avoids repeatedly rasterizing it
+  // until a normal render restores the complete cartography.
+  p = lightweightPreview ? sourceProject : displayCarriageways(smartProject, layoutScale);
   framePaths.project = p;
   framePaths.scale = scale;
   framePaths.zoom = osmZoom(scale);
@@ -827,7 +837,7 @@ function drawProject(
   // snapshot. Their paths and terminals can outlive a tile or zoom level.
   // Derived smart-road scenes can supply different nodes for the same tile.
   let roadGeometry = null;
-  if (cache && streamSceneParts && geometryRevision != null && !fastDrag) {
+  if (cache && streamSceneParts && geometryRevision != null && !fastDrag && !lightweightPreview) {
     const source = !p.smartSource && p.nodes === owner.nodes ? owner : p;
     roadGeometry = engine.roadGeometry;
     if (roadGeometry?.source !== source || roadGeometry.revision !== revision || roadGeometry.geometryRevision !== geometryRevision) {
@@ -951,7 +961,7 @@ function drawProject(
     referenceVisibleOverride ||
     referenceOpacityOverride
       ? null
-      : JSON.stringify([geometryRevision, sourceTile.bounds, scale, layoutScale, viewport, references, background, railwayEditing, railwayLockMode, [...inlineIconIds], [...inlineTextMarks]]);
+      : JSON.stringify([geometryRevision, sourceTile.bounds, scale, layoutScale, viewport, references, background, railwayEditing, railwayLockMode, [...inlineIconIds], [...inlineTextMarks], lightweightPreview]);
   const savedPaint = paintKey && engine.retainedPaint;
   let retainedGeometryPlan=savedPaint?.plan||null;
   let roadBands = savedPaint?.roadBands;
@@ -959,6 +969,27 @@ function drawProject(
   const comparePaintAtZoom=preparedPaintOrder(p,zoom,paintContext);
   const buildGeometry = () => {
     roadBands = streamSceneParts && partitionRoadBands ? new Map() : null;
+    if (lightweightPreview) {
+      const polygons = [], lines = [];
+      for (const f of originals) {
+        const style = featureStyle(p, f, scale);
+        const d = pathData(p, f);
+        if (!d) continue;
+        if (f.geometry === 'polygon') {
+          if (!style.color || style.opacity === 0) continue;
+          polygons.push(`<path data-id="${esc(renderObjectId(f))}" d="${d}" fill-rule="evenodd" fill="${esc(style.color)}"${style.opacity !== undefined ? ` opacity="${style.opacity}"` : ''}/>`);
+        } else if (f.geometry === 'line') {
+          const width = lineWidth(p, f, scale);
+          if (!(width > 0) || !style.color || style.opacity === 0) continue;
+          lines.push(`<path data-id="${esc(renderObjectId(f))}" d="${d}" fill="none" stroke="${esc(style.color)}" stroke-width="${width}"${style.opacity !== undefined ? ` opacity="${style.opacity}"` : ''}/>`);
+        }
+      }
+      const markup = `<g data-lightweight-preview="true">${polygons.join('')}${lines.join('')}</g>`;
+      retainedGeometryPlan = { prefix: '', items: markup ? [{ key: 'lightweight-preview', markup }] : [] };
+      bottom = savedPaint?.bottom || '';
+      top = savedPaint?.top || '';
+      return markup;
+    }
     const theme = p.extensions?.styleTheme || {};
     const waterLayout = waterSurfaceLayout(p, originals, zoom);
     let features = originals
