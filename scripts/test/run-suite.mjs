@@ -24,6 +24,7 @@ const files = [
   "tests/planet/ground-transform.test.mjs",
   "tests/geometry/object-transform.test.mjs",
   "tests/geometry/object-measurements.test.mjs",
+  "tests/geometry/city-statistics.test.mjs",
   "tests/geometry/freehand.test.mjs",
   "tests/geometry/sketch-bitmap.test.mjs",
   "tests/ui/editor-refinement.test.mjs",
@@ -200,7 +201,9 @@ const files = [
   "tests/geometry/platform-drag-performance-current.test.mjs",
   "tests/planet/editor-graticule-current.test.mjs",
   "tests/geometry/station-curve-native-current.test.mjs",
-  "tests/geometry/path-query-native-current.test.mjs"
+  "tests/geometry/path-query-native-current.test.mjs",
+  "tests/render/lightweight-camera-preview.test.mjs",
+  "tests/render/reference-refresh.test.mjs"
 ];
 const run = args => {
   const result = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit" });

@@ -306,6 +306,20 @@ Choose a suitable projection, select a region and confirm. Save the regional edi
 
 In the terrain importer, choose a GeoTIFF with elevation data and set the contour interval. Use the same contour interval for adjacent tiles. For georeferenced terrain exports, verify the extent and coordinate information.
 
+## 城市统计 · City Statistics
+
+平面地图中打开「工具 → 城市统计」，Android 在项目设置的「地图」页。默认统计整个画布。要查看某个行政区，先把地名与闭合边界关联起来，再从统计范围中选择。打开工具前选中该地名可直接查看该区。编辑后重新打开面板以刷新数据，使用「导出 CSV」保存当前范围的结果。
+
+- 统计包含隐藏图层。范围内的道路、轨道和面按边界裁切，飞地计入，孔洞扣除。恰好位于边界上的站点与线段计入该区，相邻区结果不宜直接相加。
+- 路网长度包括步道和自行车道，复合道路按源线计，机场跑道和滑行道除外。轨道长度按绘制的轨道线累计，包含在建及停用线路。站点按点对象计数。
+- 建筑只要在范围内有正面积就计一栋。建筑占地与各类用地按对象求和，同类面重叠可能重复计入。人口仅读取所选行政区地名的「人口」字段，不累加下级地名。全图和未填人口时显示「—」，CSV 对应单元格留空。
+
+On a planar map open **Tools → City statistics** (Android: project settings → Map). Choose the canvas or a place linked to closed administrative boundaries. Preselect the place to open its district directly. Reopen after edits to recalculate, then export the current scope to CSV.
+
+- All layers count, including hidden ones. Lines and polygons are clipped to the scope, including islands and excluding holes. Stops and lines on a shared boundary count in both districts.
+- Roads include walking and cycling paths. Compound roads count by source line. Runways and taxiways are excluded. Track length includes tracks under construction and disused tracks. Stops count as individual points.
+- Each building with positive area inside the scope counts once. Footprints and land use sum individual polygons, so overlaps may count twice. Population uses only the selected place's recorded value. Missing values and canvas population appear as a dash and export as empty cells.
+
 ## 地图检查 · Map Check
 
 从独立的检查入口运行，选择一项在地图上定位。先核对该要素以及参与相交或关联的另一个要素，再执行自动修复。复杂道路和区段修复后应放大检查。

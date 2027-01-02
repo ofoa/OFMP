@@ -20,6 +20,7 @@ const pages = [
       ['地图显示', [
         ['grid', '显示网格', 'grid', 'toggle'], ['labels', '显示文字', 'labels', 'toggle'],
         ['measure', '测量', 'measure'], ['check', '检查地图', 'check'],
+        ['cityStatistics', '城市统计', 'measure'],
         ['history', '历史记录', 'undo'], ['snapshots', '版本快照', 'save'], ['nameLibrary', '地名库', 'labels'],
       ]],
       ['地图样式', [

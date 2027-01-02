@@ -187,6 +187,7 @@ import { prepareCameraScene, updateRetainedScene, updateSVGContents, hasRendered
 import { CameraRenderer } from './editor/render/camera-client.js';
 import { sceneGestureOptions } from './editor/render/gesture-options.js';
 import { referenceMarkup, updateReferenceImage } from './editor/render/reference.js';
+import { createReferenceRefreshScheduler } from './editor/render/reference-refresh.js';
 import { installSelectionTools } from './editor/ui/selection-tools.js';
 import { editorToolIcon, installToolToolbar } from './editor/ui/tool-toolbar.js';
 import { installTouchToolbar } from './editor/ui/touch-toolbar.js';
@@ -226,6 +227,7 @@ import {
 } from './editor/geometry/geometry.js';
 import { spatialIndex } from './editor/geometry/spatial-index.js';
 import { setupShell, showMenu, closeMenu } from './editor/ui/menus.js';
+import { showCityStatistics } from './editor/ui/city-statistics.js';
 import { showAbout, showOperationGuide } from './editor/ui/help.js';
 import { installNameGenerator } from './editor/ui/name-generator.js';
 import { nameGeneratorToggleMarkup } from './editor/ui/name-generator-markup.js';
@@ -1191,6 +1193,14 @@ let paintedView = null;
 let paintedLayoutScale = null;
 let cameraScreenRect = null;
 let cameraEpoch = 0, cameraRenderer = null, cameraRequested = null, cameraWorkerFailed = false;
+// A layout band change publishes a cheap frame first (no labels, no arrows) so
+// the new scale appears within one frame, then a full-detail frame follows once
+// the gesture has settled. `cameraSceneCoarse` describes the scene that is
+// currently requested or painted, and is part of the scene key.
+var cameraSceneCoarse = false;
+var cameraScenePreview = false;
+var cameraDetailPending = false;
+var cameraDetailTimer = null;
 const sameView = (a, b) => a && b && ['x', 'y', 'w', 'h'].every(key => a[key] === b[key]);
 // A camera worker holds a second copy of the project and its spatial
 // indexes. On large mobile projects, render against the existing indexes
@@ -1201,6 +1211,28 @@ function compactMobileScene() {
   if (mobileMapSize?.project !== project)
     mobileMapSize = { project, dense: Object.keys(project.nodes).length >= 60000 };
   return mobileMapSize.dense || project.features.length >= 4000;
+}
+// Subpixel coordinate rounding keeps the SVG path strings of a dense scene
+// short. It is paint-only: edits, snapping, exports and hit tests keep reading
+// model coordinates. Mobile already used it; a desktop scene with tens of
+// thousands of nodes spends most of a zoom frame parsing and painting those
+// strings, so the same rounding applies once a project is dense enough.
+// `var` rather than `let`: this module renders during its own evaluation, and a
+// lexical declaration here would still be in its temporal dead zone.
+var sceneDensityProject = null;
+var sceneDensityDense = false;
+function denseScene() {
+  if (!project?.features || !project.nodes) return false;
+  if (sceneDensityProject !== project) {
+    sceneDensityProject = project;
+    sceneDensityDense = project.features.length >= 2000 ||
+      Object.keys(project.nodes).length >= 15000;
+  }
+  return sceneDensityDense;
+}
+function scenePathPrecision(renderScale) {
+  if (!compactMobileScene() && !denseScene()) return 0;
+  return 10 ** Math.ceil(Math.log10(renderScale * 1024));
 }
 function clearCameraTransform() {
   if (map.style.transform) map.style.removeProperty('transform');
@@ -1250,7 +1282,8 @@ function sceneKeyFor(box, frame) {
   return [revision, box.x, box.y, box.w, box.h, frame.w, frame.h,
     showLabels, $('grid').checked, visibleContinuationReplacement()?.id || '', continuing?.atStart ? 1 : 0,
     labelDraftKey, editorPaintOptions().railwayLockMode,
-    drag?.moved && drag.type !== 'pan' ? drag.renderToken : 0].join(':');
+    drag?.moved && drag.type !== 'pan' ? drag.renderToken : 0,
+    cameraScenePreview ? 'preview' : cameraSceneCoarse ? 'coarse' : 'detail'].join(':');
 }
 function measureCameraStage(name, start, end = performance.now()) {
   const label = `ofmp:camera-${name}`;
@@ -1288,7 +1321,23 @@ async function publishCameraScene(job, parts, timings) {
     lastSceneKey = job.sceneKey;
     renderSceneGrid(job.packet.options.scale);
     if (sample) sample.svgPublishMs = measureCameraStage('svg-publish', publishStart);
-    if (cameraIdleTimer === null && drag?.type !== 'pan') finishCameraPreview();
+    if (job.preview) {
+      if (cameraIdleTimer === null && drag?.type !== 'pan') finishCameraPreview();
+    } else if (cameraIdleTimer === null && drag?.type !== 'pan') {
+      if (job.coarse) {
+        // The cheap frame is on screen. The full-detail pass waits for a short
+        // pause so a continuous zoom only pays for the cheap frames.
+        cameraDetailPending = true;
+        clearTimeout(cameraDetailTimer);
+        cameraDetailTimer = setTimeout(() => {
+          cameraDetailTimer = null;
+          requestCameraScene();
+        }, 300);
+      } else {
+        cameraDetailPending = false;
+        finishCameraPreview();
+      }
+    }
   } finally {
     if (sample) trace.samples.push(sample);
     if (cameraRequested === job) {
@@ -1301,7 +1350,20 @@ function requestCameraScene() {
   if (!cameraFramePending || isPlanet(project)) return;
   const renderScale = scale(), layout = styleLayoutScale(project, renderScale, zoomLevels.layoutScale, revision);
   const moving = cameraIdleTimer !== null || drag?.type === 'pan';
-  if (deferCameraDetail() && moving && lastSceneKey &&
+  // Once a wheel gesture has chosen the lightweight vector pass, stay in it
+  // until a normal render (an edit, selection or explicit view change). The
+  // previous gesture's preview is already cheap to transform; switching back
+  // to fused casings, junction masks and label layouts on idle made the last
+  // notch stall for 30–100 ms just as the view settled.
+  const preview = deferCameraDetail() && (moving || cameraScenePreview) && !!lastSceneKey;
+  // A non-preview layout band change publishes a cheap frame first (no labels,
+  // no arrows); its full-detail pass follows from publishCameraScene once the
+  // gesture is idle.
+  const bandChange = paintedLayoutScale != null && paintedLayoutScale !== layout;
+  const coarse = bandChange && !cameraDetailPending;
+  cameraSceneCoarse = coarse;
+  cameraScenePreview = preview;
+  if (!preview && deferCameraDetail() && moving && lastSceneKey &&
       !sceneNeedsRefresh(retainedSceneWindow, view, paintedLayoutScale, layout)) {
     // Keep the current SVG in place during a gesture when it already covers
     // the view at this detail level. The idle callback requests exact scale.
@@ -1337,13 +1399,16 @@ function requestCameraScene() {
     references: project.references.filter(ref => referenceVisible(project, ref)).map(ref => ref.id),
     options: {
       revision: rev, smartRevision: rev, geometryRevision, terminalRevision: terminalGeometryRevision,
-      scale: renderScale, layoutScale: zoomLevels.layoutScale, viewport: box, labels: showLabels,
+      scale: renderScale, layoutScale: zoomLevels.layoutScale, viewport: box,
+      labels: showLabels && !coarse, arrows: !coarse,
+      lightweightPreview: preview,
+      pathPrecision: scenePathPrecision(renderScale),
       partitionRoadBands: deferCameraDetail() && frame.w === paintedView?.w && frame.h === paintedView.h,
       labelDraft: labelEditor ? { id: labelEditor.id, name: draftValue?.trim() ? draftValue : '\u200b' } : null,
       ...editorPaintOptions(),
     },
   };
-  cameraRequested = { frame, window: box, project: owner, revision: rev, sourceValid, valid, sceneKey, packet, layout };
+  cameraRequested = { frame, window: box, project: owner, revision: rev, sourceValid, valid, sceneKey, packet, layout, coarse, preview };
   cameraWorker().request(cameraRequested);
 }
 function cameraWorker() {
@@ -1389,12 +1454,13 @@ function previewCamera() {
   if (!cameraFramePending) cameraScreenRect = $('viewport').getBoundingClientRect();
   cameraFramePending = true;
   if (cameraIdleTimer !== null) clearTimeout(cameraIdleTimer);
+  if (cameraDetailTimer !== null) { clearTimeout(cameraDetailTimer); cameraDetailTimer = null; }
   cameraIdleTimer = setTimeout(() => {
     cameraIdleTimer = null;
     if (!isPlanet(project) && rasterDetails.sources.size) renderReferenceLayer();
     finishCameraPreview();
     requestCameraScene();
-  }, 110);
+  }, 180);
   if (renderRequest !== null && lastSceneKey && (!drag || drag.type === 'pan')) {
     cancelAnimationFrame(renderRequest);
     renderRequest = null;
@@ -1425,24 +1491,25 @@ function previewCamera() {
         }
       }
       const zooming = deferCameraDetail() && retainedSceneWindow?.screenW !== view.w;
-      let delay = 0;
-      // Coalesce wheel bursts, with a deadline for zooming out past the
-      // preview. Pans continue requesting a fresh window near the edge.
       if (zooming) {
-        const now = performance.now();
-        cameraZoomQueueStarted ??= now;
-        delay = paintedCameraCoversView() ? 65 : Math.max(0, Math.min(65, 220 - (now - cameraZoomQueueStarted)));
-      }
-      if (cameraSceneTask !== null && (zooming || cameraZoomQueueStarted !== null)) {
-        clearTimeout(cameraSceneTask);
-        cameraSceneTask = null;
-      }
-      if (cameraSceneTask === null) cameraSceneTask = setTimeout(() => {
-        cameraSceneTask = null;
+        // Keep one lightweight vector refresh queued while notches arrive.
+        // Its plain strokes stay cheap under the CSS transform. The idle
+        // timer settles that preview; the next normal render restores the
+        // complete fused casing, junction and label cartography.
+        if (cameraSceneTask === null) cameraSceneTask = setTimeout(() => {
+          cameraSceneTask = null;
+          if (planetUI?.isEditing()) planetUI.refreshCamera();
+          requestCameraScene();
+        }, 45);
         cameraZoomQueueStarted = null;
-        if (planetUI?.isEditing()) planetUI.refreshCamera();
-        requestCameraScene();
-      }, delay);
+      } else if (cameraSceneTask === null) {
+        cameraSceneTask = setTimeout(() => {
+          cameraSceneTask = null;
+          cameraZoomQueueStarted = null;
+          if (planetUI?.isEditing()) planetUI.refreshCamera();
+          requestCameraScene();
+        }, 0);
+      }
     }
     updateCameraScale(scale(), zoomLevels.layoutScale);
     refreshPlatformPreview();
@@ -1540,6 +1607,19 @@ function isLargeVectorReference(ref) {
     (ref.svgMarkup?.length || ref.data.length) >= 400000
   );
 }
+// Reference previews are paint caches, not a reason to rebuild the editor
+// scene. Rebuilding #referenceScene while zooming replaces decoded <image>
+// nodes with unparsed markup, which flashes the basemap blank, so completion
+// notifications patch the persistent reference layer in place instead.
+const scheduleReferenceLayerRefresh = createReferenceRefreshScheduler({
+  isPlanet: () => isPlanet(project),
+  refreshReferences: () => renderReferenceLayer(),
+  redrawScene: () => {
+    renderedReferences = null;
+    lastSceneKey = '';
+    scheduleRender();
+  },
+});
 function queueVectorReferencePreview(ref) {
   if (!isLargeVectorReference(ref) || assetURLs.hasRuntimePreview(ref) ||
       vectorPreviewFailures.get(ref.id) === ref.data) return null;
@@ -1564,18 +1644,13 @@ function queueVectorReferencePreview(ref) {
         });
         if (blob && project.references.includes(ref) && ref.data === source) {
           assetURLs.setRuntimePreview(ref, blob);
-          renderedReferences = null;
-          lastSceneKey = '';
-          scheduleRender();
+          scheduleReferenceLayerRefresh();
         }
       } catch (error) {
         // A preview is an editor-only optimisation.  Keep the original vector
         // visible when a malformed SVG cannot be rasterised.
         console.warn('无法生成 SVG 编辑预览', error);
         vectorPreviewFailures.set(ref.id, source);
-        renderedReferences = null;
-        lastSceneKey = '';
-        scheduleRender();
       } finally {
         const job = vectorPreviewJobs.get(ref.id);
         if (job?.source === source) vectorPreviewJobs.delete(ref.id);
@@ -1584,8 +1659,69 @@ function queueVectorReferencePreview(ref) {
   vectorPreviewJobs.set(ref.id, { source, promise });
   return promise;
 }
+const rasterPreviewJobs = new Map();
+// Zoom steps re-sample every reference bitmap at the new scale, and a 4000 px
+// raster made that the most expensive part of a zoom frame. Paint from a
+// downscaled tier chosen close to the device pixels it covers instead; the
+// original data stays untouched for export and for raster-detail crops.
+const RASTER_PREVIEW_TIERS = [1024, 2048, 3072];
+const rasterPreviewTiers = new Map();
+function queueRasterReferencePreview(ref) {
+  if (!ref || ref.projectionMesh || ref.crop || ref.exportVectorMarkup) return;
+  const source = typeof ref.data === 'string' ? ref.data : '';
+  if (!/^data:image\/(png|jpeg|jpg|webp)/i.test(source)) return;
+  const known = rasterPreviewTiers.get(ref.id);
+  if (known?.source === source || rasterPreviewJobs.has(ref.id)) return;
+  if (known) for (const url of known.tiers.values()) URL.revokeObjectURL(url);
+  const job = (async () => {
+    const image = new Image();
+    image.src = source;
+    await image.decode();
+    const longest = Math.max(image.naturalWidth, image.naturalHeight);
+    if (!longest || longest <= RASTER_PREVIEW_TIERS[0]) return;
+    const tiers = new Map();
+    for (const size of RASTER_PREVIEW_TIERS) {
+      if (size >= longest) continue;
+      const ratio = size / longest;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
+      canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      canvas.width = canvas.height = 1;
+      if (!blob) continue;
+      tiers.set(size, URL.createObjectURL(blob));
+      // Let one tier paint before the next one is encoded.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    if (!tiers.size || !project.references.includes(ref) || ref.data !== source) {
+      for (const url of tiers.values()) URL.revokeObjectURL(url);
+      return;
+    }
+    rasterPreviewTiers.set(ref.id, { source, tiers });
+    scheduleReferenceLayerRefresh();
+  })().catch(() => {}).finally(() => rasterPreviewJobs.delete(ref.id));
+  rasterPreviewJobs.set(ref.id, job);
+}
 async function primeVectorReferencePreviews(p) {
-  for (const ref of p.references) queueVectorReferencePreview(ref);
+  for (const ref of p.references) {
+    queueVectorReferencePreview(ref);
+    queueRasterReferencePreview(ref);
+  }
+}
+// Smallest tier that still covers the device pixels the reference occupies;
+// above the largest tier the map keeps upscaling it rather than re-sampling
+// the full-resolution bitmap on every zoom step.
+function referencePaintURL(ref) {
+  const entry = rasterPreviewTiers.get(ref.id);
+  if (!entry || entry.source !== ref.data || !entry.tiers.size) return assetURLs.referenceURL(ref);
+  const pixels = (Number(ref.width) || 0) * scale() * Math.min(devicePixelRatio || 1, 2);
+  let chosen = null, largest = null;
+  for (const [size, url] of entry.tiers) {
+    if (!largest || size > largest.size) largest = { size, url };
+    if (size >= pixels && (!chosen || size < chosen.size)) chosen = { size, url };
+  }
+  return (chosen || largest).url;
 }
 const rasterDetails = new RasterDetailCache(() => requestAnimationFrame(renderReferenceLayer));
 function planarRasterDetail(ref, sources) {
@@ -1628,7 +1764,7 @@ function renderReferenceLayer() {
   if (refreshedReferenceProject !== project || svgSourceChanged) {
     const owner=project;
     refreshSVGReferences(project, visible,(reference,data)=>planetUI.materializeLocalSVG(reference,data).then(result=>{
-      if(project===owner){renderedReferences=null;lastSceneKey='';scheduleRender()}
+      if(project===owner)scheduleReferenceLayerRefresh();
       return result;
     }));
     refreshedReferenceProject = project;
@@ -1651,7 +1787,7 @@ function renderReferenceLayer() {
       ref: { ...ref, opacity: referenceOpacity(project, ref), rasterDetail: planarRasterDetail(ref, sources) },
       data: ref.data,
       previewData: ref.previewData,
-      url: assetURLs.referenceURL(ref),
+      url: referencePaintURL(ref),
       x: ref.x,
       y: ref.y,
       width: ref.width,
@@ -1684,7 +1820,10 @@ function renderReferenceLayer() {
     }
     renderedReferences = next;
   }
-  for (const ref of project.references) queueVectorReferencePreview(ref);
+  for (const ref of project.references) {
+    queueVectorReferencePreview(ref);
+    queueRasterReferencePreview(ref);
+  }
   // The ordinary map background used to be emitted immediately before every
   // reference image inside #scene. Keep that order while allowing #scene to
   // be replaced independently. Planet backgrounds retain the existing path,
@@ -1892,6 +2031,7 @@ function render() {
   if (cameraIdleTimer !== null) clearTimeout(cameraIdleTimer);
   cameraSceneTask = cameraIdleTimer = null;
   cameraZoomQueueStarted = null;
+  cameraScenePreview = false;
   cameraEpoch++;
   if (cameraRenderer?.source && cameraRenderer.source.project !== project) {
     cameraRenderer.close();
@@ -2013,7 +2153,7 @@ function renderFrame() {
       returnMarkup: false,
       // Limit the SVG's decimal coordinate strings to subpixel precision.
       // This is paint-only, so edits, snapping and exports use model values.
-      pathPrecision: compactMobileScene() ? 10 ** Math.ceil(Math.log10(renderScale * 1024)) : 0,
+      pathPrecision: scenePathPrecision(renderScale),
       sceneParts: parts => {
         const underlay = $('sceneUnderlay');
         const bottom = parts.bottom;
@@ -7279,6 +7419,7 @@ function selectObjects(anchor, box, region) {
   }).map(f => f.id);
 }
 function commandEnabled(action) {
+  if (action === 'cityStatistics') return !isPlanet(project) && !localPlanetCoordinates(project) && !planetUI?.isEditing();
   if (sketchUI?.handlesCommand(action)) return sketchUI.commandEnabled(action);
   if (action === 'importTerrain') return !!window.desktop?.decodeGeoTIFF;
   if (action === 'exportTerrain') return !!project.extensions.terrainSources?.length;
@@ -7321,6 +7462,10 @@ const planetOverviewUnavailable = new Set([
   'interface:showDrawingToolbar',
 ]);
 function runCommand(action) {
+  if (action === 'cityStatistics') {
+    if (commandEnabled(action)) showCityStatistics(project, selected, saveFile, notify);
+    return;
+  }
   if (sketchUI?.handlesCommand(action)) return sketchUI.selectionCommand(action);
   if (mobile && action === 'import') return openAndroidImport();
   if (mobile && ['shortcuts', 'interface:showShortcutHints'].includes(action)) return;

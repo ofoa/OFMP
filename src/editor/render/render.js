@@ -88,23 +88,67 @@ function pathPoint(q, i) {
   const y = Math.round(q.y * precision) / precision;
   return `${i === 0 ? 'M' : i === 1 ? 'L' : ''}${x},${y}`;
 }
-const fromPoints = points => points.map(pathPoint).join(' ');
+// Subpixel thinning for dense scenes (framePaths.precision): vertices that land
+// on the same pixel as the previously kept vertex cannot be told apart on
+// screen, and the rasteriser pays for every one of them.
+function thinPoints(points, tolerance) {
+  if (!(tolerance > 0) || points.length < 8) return points;
+  const limit = tolerance * tolerance, kept = [points[0]];
+  let previous = points[0];
+  for (let i = 1; i < points.length - 1; i++) {
+    const point = points[i];
+    if (!point) continue;
+    const dx = point.x - previous.x, dy = point.y - previous.y;
+    if (dx * dx + dy * dy < limit) continue;
+    kept.push(point);
+    previous = point;
+  }
+  kept.push(points[points.length - 1]);
+  // A ring that collapses onto one pixel rasterises pathologically slowly, so
+  // keep the original when too little survives.
+  return kept.length < 4 ? points : kept;
+}
+const thinTolerance = () => framePaths?.precision ? 0.5 / (framePaths.scale || 1) : 0;
+const fromPoints = points => thinPoints(points, thinTolerance()).map(pathPoint).join(' ');
 const renderObjectId = (feature) =>
   feature.extensions?.renderSourceObject ||
   (feature.extensions?.smartPart?.materialized
     ? feature.id
     : feature.extensions?.smartPart?.sourceObject || feature.extensions?.smartPart?.parent || feature.id);
 let framePaths = null;
+// Vertices that land in the same subpixel cell as the previously kept vertex
+// cannot be told apart on screen. Dropping them keeps the first and last
+// vertex of every ring, so ends and polygon closure stay exact. Only dense
+// scenes ask for it (framePaths.precision), where a path can carry tens of
+// thousands of points and the rasteriser pays for each one.
+function thinRing(ids, nodes, tolerance) {
+  if (!(tolerance > 0) || ids.length < 8) return ids;
+  const limit = tolerance * tolerance, kept = [ids[0]];
+  let previous = nodes[ids[0]];
+  for (let i = 1; i < ids.length - 1; i++) {
+    const point = nodes[ids[i]];
+    if (!point) continue;
+    if (previous) {
+      const dx = point.x - previous.x, dy = point.y - previous.y;
+      if (dx * dx + dy * dy < limit) continue;
+    }
+    kept.push(ids[i]);
+    previous = point;
+  }
+  kept.push(ids[ids.length - 1]);
+  return kept.length < 4 ? ids : kept;
+}
 function pathData(p, f) {
   const persistent = framePaths?.project === p && f.geometry === 'line' && !f.holes?.length
     ? framePaths.roadPaths : null;
   const paths = persistent || framePaths?.paths, key = persistent ? f.nodes : f;
   const cached = paths?.get(key);
   if (cached !== undefined) return cached;
+  const tolerance = framePaths?.precision ? 1 / (framePaths.scale || 1) : 0;
   const path = rings(f)
     .map(
-      (ids) =>
-        ids.map((id, i) => pathPoint(p.nodes[id], i)).join(' ') +
+      (ring) =>
+        thinRing(ring, p.nodes, tolerance).map((id, i) => pathPoint(p.nodes[id], i)).join(' ') +
         (f.geometry === 'polygon' ? ' Z' : ''),
     )
     .join(' ');
@@ -717,6 +761,7 @@ function drawProject(
     appendingPoints = false,
     flushSmartDraftEnds = false,
     vectorClips = false,
+    lightweightPreview = false,
   } = {},
 ) {
   const originalVisible = visible;
@@ -756,12 +801,21 @@ function drawProject(
   // `undefined === undefined` is true.  Without the explicit cache guard a
   // normal non-cached render treated the absent entry as a hit and attempted
   // to read `scene` from null, breaking all model/visual rendering tests.
-  if (previous && previous.key === smartKey) smartProject = previous.scene;
+  if (lightweightPreview) {
+    // The lightweight pass paints the source centre lines directly. Deriving
+    // lane surfaces and their smart scene only to discard it would spend
+    // ~10 ms of worker time on every camera preview.
+    smartProject = sourceProject;
+  } else if (previous && previous.key === smartKey) smartProject = previous.scene;
   else {
     smartProject = deriveSmartProject(sourceProject, smartKey);
     if (cache && smartKey !== undefined) smartRenderCache.set(owner, { key: smartKey, scene: smartProject });
   }
-  p = displayCarriageways(smartProject, layoutScale);
+  // Camera gestures can use a plain centreline camera scene. The full display
+  // derives lane surfaces, junction fills, fused casings and masks below;
+  // keeping that detail out of zoomed views avoids repeatedly rasterizing it
+  // until a normal render restores the complete cartography.
+  p = lightweightPreview ? sourceProject : displayCarriageways(smartProject, layoutScale);
   framePaths.project = p;
   framePaths.scale = scale;
   framePaths.zoom = osmZoom(scale);
@@ -783,7 +837,7 @@ function drawProject(
   // snapshot. Their paths and terminals can outlive a tile or zoom level.
   // Derived smart-road scenes can supply different nodes for the same tile.
   let roadGeometry = null;
-  if (cache && streamSceneParts && geometryRevision != null && !fastDrag) {
+  if (cache && streamSceneParts && geometryRevision != null && !fastDrag && !lightweightPreview) {
     const source = !p.smartSource && p.nodes === owner.nodes ? owner : p;
     roadGeometry = engine.roadGeometry;
     if (roadGeometry?.source !== source || roadGeometry.revision !== revision || roadGeometry.geometryRevision !== geometryRevision) {
@@ -907,7 +961,7 @@ function drawProject(
     referenceVisibleOverride ||
     referenceOpacityOverride
       ? null
-      : JSON.stringify([geometryRevision, sourceTile.bounds, scale, layoutScale, viewport, references, background, railwayEditing, railwayLockMode, [...inlineIconIds], [...inlineTextMarks]]);
+      : JSON.stringify([geometryRevision, sourceTile.bounds, scale, layoutScale, viewport, references, background, railwayEditing, railwayLockMode, [...inlineIconIds], [...inlineTextMarks], lightweightPreview]);
   const savedPaint = paintKey && engine.retainedPaint;
   let retainedGeometryPlan=savedPaint?.plan||null;
   let roadBands = savedPaint?.roadBands;
@@ -915,6 +969,27 @@ function drawProject(
   const comparePaintAtZoom=preparedPaintOrder(p,zoom,paintContext);
   const buildGeometry = () => {
     roadBands = streamSceneParts && partitionRoadBands ? new Map() : null;
+    if (lightweightPreview) {
+      const polygons = [], lines = [];
+      for (const f of originals) {
+        const style = featureStyle(p, f, scale);
+        const d = pathData(p, f);
+        if (!d) continue;
+        if (f.geometry === 'polygon') {
+          if (!style.color || style.opacity === 0) continue;
+          polygons.push(`<path data-id="${esc(renderObjectId(f))}" d="${d}" fill-rule="evenodd" fill="${esc(style.color)}"${style.opacity !== undefined ? ` opacity="${style.opacity}"` : ''}/>`);
+        } else if (f.geometry === 'line') {
+          const width = lineWidth(p, f, scale);
+          if (!(width > 0) || !style.color || style.opacity === 0) continue;
+          lines.push(`<path data-id="${esc(renderObjectId(f))}" d="${d}" fill="none" stroke="${esc(style.color)}" stroke-width="${width}"${style.opacity !== undefined ? ` opacity="${style.opacity}"` : ''}/>`);
+        }
+      }
+      const markup = `<g data-lightweight-preview="true">${polygons.join('')}${lines.join('')}</g>`;
+      retainedGeometryPlan = { prefix: '', items: markup ? [{ key: 'lightweight-preview', markup }] : [] };
+      bottom = savedPaint?.bottom || '';
+      top = savedPaint?.top || '';
+      return markup;
+    }
     const theme = p.extensions?.styleTheme || {};
     const waterLayout = waterSurfaceLayout(p, originals, zoom);
     let features = originals
