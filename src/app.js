@@ -227,6 +227,15 @@ import {
 import { spatialIndex } from './editor/geometry/spatial-index.js';
 import { setupShell, showMenu, closeMenu } from './editor/ui/menus.js';
 import { showAbout, showOperationGuide } from './editor/ui/help.js';
+import { showPluginMarket } from './editor/ui/plugin-market.js';
+import { installPluginRuntime } from './editor/plugins/runtime.js';
+import { createCollabBridge } from './editor/collab/bridge.js';
+import {
+  buildDrawingContext,
+  drawingFeatureExtra,
+  validateDrawBatchFeatures,
+  validateDrawFeatures,
+} from './editor/plugins/drawing.js';
 import { installNameGenerator } from './editor/ui/name-generator.js';
 import { nameGeneratorToggleMarkup } from './editor/ui/name-generator-markup.js';
 import { styleBundle, applyStyleBundle } from './editor/model/style-io.js';
@@ -239,6 +248,8 @@ const $ = (id) => document.getElementById(id),
   NS = 'http://www.w3.org/2000/svg';
 const mobile = document.documentElement.classList.contains('android-editor');
 let projectLoadCount = 0;
+let pluginRuntime = null;
+let collabBridge = null;
 let mobileDrawMode = 'preview', mobileDrawingBar = null, mobileCheckpointTimer;
 let androidToolbar, androidSelectionBar, mobileLeaving = false;
 let androidPropertySheet, mobileLayerTarget = false;
@@ -850,6 +861,7 @@ function changed(label, options) {
     // base scene in place; the next normal render uses the new revision and
     // updates boundary-name labels, including when leaving this tool.
     $('undo').disabled=!history.length;$('redo').disabled=!future.length;
+    if (!options?.collabRemote) collabBridge?.notifyProjectChanged?.();
     panels();return;
   }
   if (nameOnly || referenceOnly || rasterOnly || options?.sketchOnly) {
@@ -867,6 +879,7 @@ function changed(label, options) {
   if (extentOnly && !options.refreshInspector && tool === 'select' && !selected.length && !referenceSelection) syncMapDimensions();
   else panels();
   stage('panels');
+  if (!options?.collabRemote) collabBridge?.notifyProjectChanged?.();
   if(profile){const records=globalThis.__ofmpEditTimings ||= [];records.push(profile);if(records.length>32)records.shift();}
 }
 // Keep a bounded run of reversible edits so several consecutive point or
@@ -886,7 +899,34 @@ function recordHistoryDelta(journal, delta) {
   journal.depth = history.length;
   localHistory = journal;
 }
+function applyCollabEdit(fn, label, options) {
+  const previousProject = project;
+  try {
+    fn();
+    changed(label, { ...options, collabRemote: true });
+  } catch (e) {
+    console.error('OFMP collab apply failed' + (label ? ` (${label})` : '') + '\n' + (e?.stack || e));
+    project = previousProject;
+    invalidateScene();
+    notify(e.message);
+    render();
+    panels();
+    return false;
+  }
+  // Remote data is merged into the map, not into this user's undo stack.
+  history.length = 0;
+  future = [];
+  localHistory = null;
+  historyCodec.reset();
+  clearRecentHistory();
+  snapshotCache = null;
+  persistedSnapshot = null;
+  $('undo').disabled = true;
+  $('redo').disabled = true;
+  return true;
+}
 function edit(fn, label, options) {
+  if (options?.collabRemote) return applyCollabEdit(fn, label, options);
   const sourceSelected = !options?.styleOnly && !options?.svgSourceUnchanged && selectedFeatures().some((feature) => feature.extensions?.svgSource);
   const referencesBefore = project.references;
   const referenceCountBefore = referencesBefore.length;
@@ -7602,6 +7642,7 @@ function runCommand(action) {
   }
   if (action === 'help') return showOperationGuide();
   if (action === 'about') return showAbout();
+  if (action === 'pluginMarket') return showPluginMarket(pluginRuntime);
   if (['grid', 'snap'].includes(action)) {
     $(action).checked = !$(action).checked;
     if (action === 'grid') return $('grid').onchange();
@@ -7610,6 +7651,29 @@ function runCommand(action) {
   }
   if ($(action) && !$(action).disabled) $(action).click();
 }
+function pluginMenuContext(e, q, extra = {}) {
+  return {
+    clientX: e.clientX,
+    clientY: e.clientY,
+    world: q ? { x: q.x, y: q.y } : null,
+    selection: selected.slice(),
+    target: extra.target ?? null,
+    reference: extra.reference ?? null,
+    nodeSelection: extra.nodeSelection ?? null,
+  };
+}
+
+function withPluginMenuItems(items, context) {
+  let pluginItems = [];
+  try {
+    pluginItems = pluginRuntime?.contextMenuItems?.(context) || [];
+  } catch (error) {
+    console.error('Could not build plugin context menu items', error);
+  }
+  if (!pluginItems.length) return items;
+  return items.length ? [...items, { separator: true }, ...pluginItems] : pluginItems;
+}
+
 map.addEventListener('contextmenu', (e) => {
   e.preventDefault();
   closeMenu();
@@ -7631,10 +7695,10 @@ map.addEventListener('contextmenu', (e) => {
   const reference=!target && [...project.references].reverse().find(ref=>referenceVisible(project,ref) && !referenceLocked(project,ref) && referenceHit(ref,q,scale(),false));
   if(reference) {
     selectReference(reference.id);
-    return showMenu([{label:'裁剪图片…',disabled:reference.kind==='vector'||!!reference.svgMarkup||!!reference.projectionMesh,action:()=>runCommand('cropImage')},
+    return showMenu(withPluginMenuItems([{label:'裁剪图片…',disabled:reference.kind==='vector'||!!reference.svgMarkup||!!reference.projectionMesh,action:()=>runCommand('cropImage')},
       {label:'编辑图片',action:()=>selectReference(reference.id, { transform: true })},
       objectMeasurementMenuItem(),
-      {label:'删除图片',action:()=>runCommand('deleteFeature')}],e.clientX,e.clientY);
+      {label:'删除图片',action:()=>runCommand('deleteFeature')}], pluginMenuContext(e,q,{reference:reference.id})),e.clientX,e.clientY);
   }
   if (target && !selected.includes(target.id)) {
     selected = [target.id];
@@ -7642,16 +7706,19 @@ map.addEventListener('contextmenu', (e) => {
   }
   if (!target && !selected.length)
     return showMenu(
-      arrangeContextMenu([
-        {label:'插入节点',disabled:!nearestModifierNodeTarget('insert',q),action:()=>insertNodeAt(q)},
-        objectMeasurementMenuItem(),
-        { label: '粘贴到当前图层', shortcut: 'Ctrl+V', action: () => nodeClipboardAction('v') },
-        { label: '原位粘贴', shortcut: 'Ctrl+Alt+V', action: () => nodeClipboardAction('v', true) },
-        { separator: true },
-        { label: '撤销', disabled: !history.length, action: () => runCommand('undo') },
-        { label: '适合画布', action: fit },
-        { label: '导入…', action: () => $('import').click() },
-      ],settings(project).shortcuts,shortcutLabel),
+      withPluginMenuItems(
+        arrangeContextMenu([
+          {label:'插入节点',disabled:!nearestModifierNodeTarget('insert',q),action:()=>insertNodeAt(q)},
+          objectMeasurementMenuItem(),
+          { label: '粘贴到当前图层', shortcut: 'Ctrl+V', action: () => nodeClipboardAction('v') },
+          { label: '原位粘贴', shortcut: 'Ctrl+Alt+V', action: () => nodeClipboardAction('v', true) },
+          { separator: true },
+          { label: '撤销', disabled: !history.length, action: () => runCommand('undo') },
+          { label: '适合画布', action: fit },
+          { label: '导入…', action: () => $('import').click() },
+        ],settings(project).shortcuts,shortcutLabel),
+        pluginMenuContext(e,q),
+      ),
       e.clientX,
       e.clientY,
     );
@@ -7660,7 +7727,11 @@ map.addEventListener('contextmenu', (e) => {
   if (!editable(f)) {
     render();
     panels();
-    return showMenu([objectMeasurementMenuItem()], e.clientX, e.clientY);
+    return showMenu(
+      withPluginMenuItems([objectMeasurementMenuItem()], pluginMenuContext(e, q, { target: f.id })),
+      e.clientX,
+      e.clientY,
+    );
   }
   active = f.category;
   nodeSelection = f.extensions?.svgSource ? null : nodeWindow(project, f).nearest(q, NODE_HIT_RADIUS_PX / scale())?.id || null;
@@ -7800,7 +7871,14 @@ map.addEventListener('contextmenu', (e) => {
     );
   items.push({ separator: true }, { label: currentStructureSpan() ? '删除区段' : '删除对象', shortcut: 'Delete', action: deleteSelected });
   if(!f.extensions?.svgSource)items.push({label:'断开路径',disabled:!commandEnabled('breakPaths'),action:disconnectSelected});
-  showMenu(arrangeContextMenu(items,settings(project).shortcuts,shortcutLabel), e.clientX, e.clientY);
+  showMenu(
+    withPluginMenuItems(
+      arrangeContextMenu(items,settings(project).shortcuts,shortcutLabel),
+      pluginMenuContext(e, q, { target: f.id, nodeSelection }),
+    ),
+    e.clientX,
+    e.clientY,
+  );
 });
 
 function welcomeFrame() {
@@ -7840,7 +7918,7 @@ async function showLoadedEditor() {
   await startScreen.close();
   return nameError;
 }
-async function loadProject(data, { keepPlanetEdit = false, deferWelcome = false, filePath = '' } = {}) {
+async function loadProject(data, { keepPlanetEdit = false, deferWelcome = false, filePath = '', fromCollab = false } = {}) {
   projectLoadCount++;
   if (mobile && projectLoadCount === 1 && !localStorage.getItem('ofmp.android.activeLayer')) {
     const existing = await startScreen?.listProjects?.().catch(() => []);
@@ -7887,7 +7965,9 @@ async function loadProject(data, { keepPlanetEdit = false, deferWelcome = false,
   const openedPlanetCamera=p.extensions?.planet?{longitude:p.extensions.planet.longitude,latitude:p.extensions.planet.latitude,zoom:p.extensions.planet.zoom}:null;
   upgradeSVGText(p);
   await migrateLegacyEmbeddedImages(p,{materialize:(reference,data)=>planetUI.materializeLocalSVG(reference,data)});
+  if (!fromCollab) collabBridge?.closeSession?.('project-changed');
   project = p;
+  if (fromCollab) openedProjectFile = null;
   stopObjectMeasurement();
   planetFileName = diskName;
   if (mobile) {
@@ -8939,9 +9019,131 @@ const layerPicker = installLayerPicker({
     render();
   },
 });
+function applyCollabIncrementalProject(nextProject) {
+  const normalized = validateProject(nextProject, { tolerant: true });
+  return edit(() => {
+    project = normalized;
+    const ids = new Set(project.features.map((feature) => feature.id));
+    selected = selected.filter((id) => ids.has(id));
+    markNodes(null, []);
+  }, '协作同步', { collabRemote: true });
+}
+async function replaceCollabProject(nextProject) {
+  await loadProject(nextProject, { fromCollab: true });
+  return true;
+}
+collabBridge = createCollabBridge({
+  getProject: () => project,
+  applyIncrementalProject: applyCollabIncrementalProject,
+  replaceProject: replaceCollabProject,
+  canSync: () => !drag && draft.length === 0,
+});
 setupShell(runCommand, commandEnabled, () => settings(project).shortcuts, {
   mobile, objectMeasurementLabel,
+  pluginItems: () => pluginRuntime?.menuItems?.() || [],
 });
+pluginRuntime = installPluginRuntime({
+  api: {
+    getProject: () => project,
+    getSelection: () => selected,
+    setSelection: (ids) => {
+      const live = new Set(project.features.map((feature) => feature.id));
+      selected = [...new Set(ids)].filter((id) => live.has(id));
+      markNodes(null, []);
+      render();
+      panels();
+      return selected.slice();
+    },
+    edit,
+    runCommand,
+    commandEnabled,
+    render,
+    refresh: () => {
+      render();
+      panels();
+    },
+    notify,
+    locale,
+    clipboardWrite: async (text) => {
+      if (window.desktop?.writeClipboard) {
+        await window.desktop.writeClipboard(text);
+        return true;
+      }
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+      throw new Error('Clipboard is unavailable');
+    },
+    clipboardRead: async () => {
+      if (window.desktop?.readClipboard) return window.desktop.readClipboard();
+      if (navigator.clipboard?.readText) return navigator.clipboard.readText();
+      throw new Error('Clipboard is unavailable');
+    },
+    getDrawingContext: () => buildDrawingContext(project, {
+      hidden: [...hidden],
+      locked: [...locked],
+      viewOnly,
+      viewport: view,
+      activeCategory: editableDrawingCategory(),
+    }),
+    addFeatures: (items) => {
+      const context = buildDrawingContext(project, {
+        hidden: [...hidden],
+        locked: [...locked],
+        viewOnly,
+        viewport: view,
+        activeCategory: editableDrawingCategory(),
+      });
+      const checked = validateDrawFeatures(items, context);
+      if (!checked.ok) throw new Error(checked.errors.join('；'));
+      const created = [];
+      const applied = edit(() => {
+        for (const feature of checked.features) {
+          created.push(addFeature(project, feature.category, feature.points.map((point) => ({ x: point.x, y: point.y })), drawingFeatureExtra(feature)));
+        }
+        selected = created.map((feature) => feature.id);
+        markNodes(null, []);
+      }, 'AI 绘制');
+      if (!applied) throw new Error('绘制失败，地图未修改');
+      return { ids: created.map((feature) => feature.id), count: created.length };
+    },
+    collabCreateSession: (options) => {
+      if (!collabBridge) throw new Error('The collaboration bridge is unavailable');
+      return collabBridge.createSession(options);
+    },
+    addManyFeatures: (items) => {
+      const context = buildDrawingContext(project, {
+        hidden: [...hidden],
+        locked: [...locked],
+        viewOnly,
+        viewport: view,
+        activeCategory: editableDrawingCategory(),
+      });
+      const checked = validateDrawBatchFeatures(items, context);
+      if (!checked.ok) throw new Error(checked.errors.join('；'));
+      const created = [];
+      const applied = edit(() => {
+        for (const feature of checked.features) {
+          const extra = drawingFeatureExtra(feature);
+          if (feature.holes?.length) {
+            extra.holes = feature.holes.map((ring) => ring.map((point) => {
+              const id = uid();
+              project.nodes[id] = { x: point.x, y: point.y };
+              return id;
+            }));
+          }
+          created.push(addFeature(project, feature.category, feature.points.map((point) => ({ x: point.x, y: point.y })), extra));
+        }
+        selected = created.map((feature) => feature.id);
+        markNodes(null, []);
+      }, '图像描摹');
+      if (!applied) throw new Error('绘制失败，地图未修改');
+      return { ids: created.map((feature) => feature.id), count: created.length };
+    },
+  },
+});
+void pluginRuntime.init();
 advanced = installAdvanced({
   saveFile,
   refreshInspector: panels,

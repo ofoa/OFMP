@@ -10,6 +10,7 @@
     "start": "electron .",
     "dev": "node scripts/dev/serve.mjs",
     "test": "node scripts/test/run-suite.mjs",
+    "test:plugins": "node --test --test-isolation=none tests/plugins/plugin-host.test.mjs tests/plugins/plugin-runtime.test.mjs tests/plugins/drawing.test.mjs",
     "test:desktop": "electron scripts/desktop/desktop-smoke.cjs",
     "test:style-visual": "electron --disable-gpu --no-sandbox scripts/visual/style-preset-visual.cjs",
     "test:text-style-visual": "electron --disable-gpu --no-sandbox scripts/visual/osm-text-layer-visual.cjs",

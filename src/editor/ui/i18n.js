@@ -235,6 +235,7 @@ const translations = new Map(Object.entries({
   '结构': 'Structure', '高度层级': 'Level', '地名文字': 'Place name', '未命名': 'Untitled', '文本内容': 'Text',
   '打开地名生成器': 'Open place-name generator', '地名生成器': 'Place-name generator', '打开地名库': 'Open place-name library',
   '文件': 'File', '编辑': 'Edit', '视图': 'View', '绘制': 'Draw', '图层': 'Layers', '样式': 'Style', '工具': 'Tools', '帮助': 'Help',
+  '插件市场': 'Plugin market', '打开插件市场…': 'Open plugin market…',
   '新建地图': 'New map', '新建星球': 'New planet', '打开项目': 'Open project', '项目名称': 'Project name', '本地草稿': 'Local draft',
   '离线工作空间': 'Offline workspace', '地图编辑画布': 'Map editing canvas', '退出工程': 'Exit engineering', '生成路径': 'Create path', '生成接入道': 'Connect road',
   '单击确定': 'Click to confirm', '双击完成': 'Double-click to finish', '按下快捷键': 'Press a shortcut', '输入搜索内容': 'Search', '搜索…': 'Search…',

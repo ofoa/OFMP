@@ -22,6 +22,7 @@ export function showMenu(items, x, y) {
     button.disabled = !!item.disabled;
     const label = document.createElement('span');
     label.textContent = item.label;
+    if (item.noTranslate) label.dataset.noTranslate = '';
     if (item.icon) button.insertAdjacentHTML('beforeend', item.icon);
     const shortcut = document.createElement('kbd');
     shortcut.dataset.noTranslate = '';
@@ -74,7 +75,7 @@ document.addEventListener('pointerdown', (e) => {
   if (popup && !popup.contains(e.target) && !e.target.closest('.menu-bar')) closeMenu();
 });
 export function setupShell(run, enabled = () => true, shortcuts = () => null,
-  { mobile = false, objectMeasurementLabel = () => '测量对象' } = {}) {
+  { mobile = false, objectMeasurementLabel = () => '测量对象', pluginItems = () => [] } = {}) {
   if (!mobile) installWindowControls();
   const controls = document.createElement('link');
   controls.rel = 'stylesheet';
@@ -226,6 +227,7 @@ export function setupShell(run, enabled = () => true, shortcuts = () => null,
         ['关于 OFMP', 'about'],
       ],
     ],
+    ['插件市场', [['打开插件市场…', 'pluginMarket']]],
   ];
   for (const [title, entries] of mobile ? [] : menus) {
     const button = document.createElement('button');
@@ -234,24 +236,30 @@ export function setupShell(run, enabled = () => true, shortcuts = () => null,
     button.setAttribute('aria-haspopup', 'menu');
     button.onclick = () => {
       const r = button.getBoundingClientRect();
-      showMenu(
-        entries.map((e) =>
-          e
-            ? {
-                label: e[1] === 'measureObjects' ? objectMeasurementLabel() :
-                  e[1] === 'grid' && document.querySelector('.planet-toolbar:not([hidden])')
-                    ? '显示 / 隐藏经纬线'
-                    : e[0],
-                shortcut: shortcuts()?.[e[1]] !== undefined
-                  ? shortcutLabel(shortcuts()[e[1]]) : e[2],
-                disabled: !enabled(e[1]),
-                action: () => run(e[1]),
-              }
-            : { separator: true },
-        ),
-        r.left,
-        r.bottom + 4,
+      const items = entries.map((e) =>
+        e
+          ? {
+              label: e[1] === 'measureObjects' ? objectMeasurementLabel() :
+                e[1] === 'grid' && document.querySelector('.planet-toolbar:not([hidden])')
+                  ? '显示 / 隐藏经纬线'
+                  : e[0],
+              shortcut: shortcuts()?.[e[1]] !== undefined
+                ? shortcutLabel(shortcuts()[e[1]]) : e[2],
+              disabled: !enabled(e[1]),
+              action: () => run(e[1]),
+            }
+          : { separator: true },
       );
+      if (title === '插件市场') {
+        let pluginEntries = [];
+        try {
+          pluginEntries = pluginItems() || [];
+        } catch (error) {
+          console.error('Could not build plugin menu entries', error);
+        }
+        if (pluginEntries.length) items.push({ separator: true }, ...pluginEntries);
+      }
+      showMenu(items, r.left, r.bottom + 4);
     };
     menuBar.append(button);
   }

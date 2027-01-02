@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, screen, clipboard, nativeTheme, globalShortcut } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, screen, clipboard, nativeTheme, globalShortcut, net, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
@@ -29,6 +29,33 @@ const planetArchive = require('./planet-archive.cjs').createPlanetArchive(path.j
 const storage = createStorage(path.join(app.getPath('userData'), 'recovery'), planetArchive);
 const recent = require('./recent-files.cjs').createRecentFiles(app.getPath('userData'));
 const config = require('./app-config.cjs').createAppConfig(app.getPath('userData'));
+const { createPluginHost } = require('./plugin-host.cjs');
+const pluginRoot = process.env.OFMP_PLUGIN_ROOT && process.env.OFMP_PLUGIN_ROOT.trim()
+  ? path.resolve(process.env.OFMP_PLUGIN_ROOT.trim())
+  : (app.isPackaged ? path.dirname(process.execPath) : app.getAppPath());
+const pluginHost = createPluginHost({
+  root: pluginRoot,
+  dataDir: path.join(app.getPath('userData'), 'plugins'),
+  builtinCatalogPath: path.join(__dirname, '../assets/plugin-store/catalog.json'),
+  fetchImpl: (url, init) => net.fetch(url, init),
+  openFolderImpl: (dir) => shell.openPath(dir),
+});
+ipcMain.handle('plugins:list', () => pluginHost.list());
+ipcMain.handle('plugins:set-enabled', (_, id, enabled) => pluginHost.setEnabled(id, enabled));
+ipcMain.handle('plugins:get-bundle', (_, id) => pluginHost.getBundle(id));
+ipcMain.handle('plugins:open-folder', () => pluginHost.openFolder());
+ipcMain.handle('plugins:store', () => pluginHost.store());
+ipcMain.handle('plugins:set-store-source', (_, url) => pluginHost.setStoreSource(url));
+ipcMain.handle('plugins:install', (_, id) => pluginHost.install(id));
+ipcMain.handle('plugins:agreement-get', () => pluginHost.agreementGet());
+ipcMain.handle('plugins:agreement-accept', () => pluginHost.agreementAccept());
+ipcMain.handle('plugins:storage-get', (_, id, key) => pluginHost.storageGet(id, key));
+ipcMain.handle('plugins:storage-set', (_, id, key, value) => pluginHost.storageSet(id, key, value));
+ipcMain.handle('plugins:storage-remove', (_, id, key) => pluginHost.storageRemove(id, key));
+ipcMain.handle('plugins:http-request', (_, id, request, requestId) => pluginHost.httpRequest(id, request, requestId));
+ipcMain.handle('plugins:http-abort', (_, id, requestId) => pluginHost.httpAbort(id, requestId));
+ipcMain.handle('plugins:ai-config-get', () => pluginHost.aiConfigGet());
+ipcMain.handle('plugins:ai-config-set', (_, value) => pluginHost.aiConfigSet(value));
 ipcMain.handle('name-library-read', () => config.get('nameLibrary'));
 ipcMain.handle('name-library-write', (_, value) => {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||

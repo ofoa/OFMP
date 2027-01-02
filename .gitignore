@@ -1,4 +1,5 @@
 node_modules/
+/Local-plugin/
 /release/
 /test-fixtures/
 *.log

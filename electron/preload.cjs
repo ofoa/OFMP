@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 contextBridge.exposeInMainWorld('desktop', {
   platform: process.platform,
   systemLanguage: ipcRenderer.sendSync('system-language'),
@@ -52,6 +52,27 @@ contextBridge.exposeInMainWorld('desktop', {
   closeRasterSource: (id) => ipcRenderer.invoke('raster-source-close', id),
   readRasterWindow: (id, window) => ipcRenderer.invoke('raster-window-read', id, window),
   readClipboard: () => ipcRenderer.invoke('clipboard-read'),
+  pluginList: () => ipcRenderer.invoke('plugins:list'),
+  pluginSetEnabled: (id, enabled) => ipcRenderer.invoke('plugins:set-enabled', id, enabled),
+  pluginGetBundle: (id) => ipcRenderer.invoke('plugins:get-bundle', id),
+  pluginOpenFolder: () => ipcRenderer.invoke('plugins:open-folder'),
+  pluginStore: () => ipcRenderer.invoke('plugins:store'),
+  pluginSetStoreSource: (url) => ipcRenderer.invoke('plugins:set-store-source', url),
+  pluginInstall: (id) => ipcRenderer.invoke('plugins:install', id),
+  pluginAgreementGet: () => ipcRenderer.invoke('plugins:agreement-get'),
+  pluginAgreementAccept: () => ipcRenderer.invoke('plugins:agreement-accept'),
+  pluginStorageGet: (id, key) => ipcRenderer.invoke('plugins:storage-get', id, key),
+  pluginStorageSet: (id, key, value) => ipcRenderer.invoke('plugins:storage-set', id, key, value),
+  pluginStorageRemove: (id, key) => ipcRenderer.invoke('plugins:storage-remove', id, key),
+  pluginHttpRequest: (id, request, requestId) => ipcRenderer.invoke('plugins:http-request', id, request, requestId),
+  pluginHttpAbort: (id, requestId) => ipcRenderer.invoke('plugins:http-abort', id, requestId),
+  pluginAiConfigGet: () => ipcRenderer.invoke('plugins:ai-config-get'),
+  pluginAiConfigSet: (value) => ipcRenderer.invoke('plugins:ai-config-set', value),
+  pluginExecute: (code) => {
+    if (typeof code !== 'string') return Promise.reject(new TypeError('Plugin code must be a string'));
+    if (Buffer.byteLength(code, 'utf8') > 2 * 1024 * 1024) return Promise.reject(new RangeError('Plugin bundle is too large'));
+    return webFrame.executeJavaScript(code);
+  },
 });
 
 ipcRenderer.on('work-area', (_, insets) => {

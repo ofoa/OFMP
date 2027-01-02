@@ -26,6 +26,10 @@ npm test
 
 运行依赖外部样例的测试或样式审查前，将维护者保存的素材放回仓库根目录的 `test-fixtures/`。该目录包含地形样例和样式审查源文件，由维护者单独保管。
 
+### 插件市场
+
+桌面版顶栏“帮助”右侧提供“插件市场”：可以管理程序根目录 `Local-plugin/` 下的本地插件，并从内置插件源或自定义 HTTP(S) catalog 源安装、更新插件。首次打开需阅读并同意《OFMP 插件市场协议》，之后可在市场右上角再次查看；已安装插件在商店出现更高版本时，市场会显示更新提醒。内置源随程序提供 AI 对话、道路描摹（ofmp.image.trace）与协作联机（ofmp.collab）三个插件。插件清单、命令、右键菜单、宿主 API 与商店格式见 [插件制作规范](docs/PLUGINS.md)，插件源码位于同级仓库 OFMP-Plugin。
+
 参见[使用教程](docs/USER-GUIDE.md)、[逐项工具手册](docs/MAP-TOOLS.md)、[工程绘制与求解](docs/ENGINEERING-TOOL.md)和[建筑生成器](src/building/README.md)。项目源代码按 [MIT 协议](LICENSE)发布，第三方库、样式、符号和数据遵循各自的许可。
 
 ## English
@@ -53,5 +57,9 @@ Runtime resources live in `src/`, `assets/`, `electron/`, and `android/`. Buildi
 On macOS, install Node.js and Python 3, run `npm ci`, then run `sh build-and-package.sh`. Pass `arm64` or `x64` to select an architecture. ZIP archives go to `release/macos/`. The build uses the checked-in WebAssembly by default. If you edit `native/`, rebuild it with `OFMP_USE_PREBUILT_GEOMETRY=0 sh build-and-package.sh`.
 
 Before running fixture-dependent tests or style audits, restore the separately maintained terrain samples and style reference files into `test-fixtures/` at the repository root.
+
+### Plugin market
+
+The desktop app provides a **Plugin market** entry to the right of **Help** in the top bar. It manages local plugins under the program-root `Local-plugin/` folder and installs or updates plugins from the built-in store or a custom HTTP(S) catalog. On first open you must read and accept the OFMP Plugin Market Agreement; it remains available from the top-right of the market, and update notices appear when installed plugins have newer versions in the store. The built-in store ships three plugins: AI Chat, Road Trace (`ofmp.image.trace`) and Collaboration (`ofmp.collab`). See the [Plugin Authoring Guide](docs/PLUGINS.md) for manifests, commands, context menus, host APIs and the store format; plugin source code lives in the sibling OFMP-Plugin repository.
 
 See the [User Guide](docs/USER-GUIDE.md), [Map Tool Reference](docs/MAP-TOOLS.md), [Engineering and Geometry](docs/ENGINEERING-TOOL.md) and [Building Generator](src/building/README.md). The source code is released under the [MIT License](LICENSE). Third-party libraries, map styles, symbols and datasets follow their respective licenses.
