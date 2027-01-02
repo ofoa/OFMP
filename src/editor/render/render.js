@@ -88,23 +88,67 @@ function pathPoint(q, i) {
   const y = Math.round(q.y * precision) / precision;
   return `${i === 0 ? 'M' : i === 1 ? 'L' : ''}${x},${y}`;
 }
-const fromPoints = points => points.map(pathPoint).join(' ');
+// Subpixel thinning for dense scenes (framePaths.precision): vertices that land
+// on the same pixel as the previously kept vertex cannot be told apart on
+// screen, and the rasteriser pays for every one of them.
+function thinPoints(points, tolerance) {
+  if (!(tolerance > 0) || points.length < 8) return points;
+  const limit = tolerance * tolerance, kept = [points[0]];
+  let previous = points[0];
+  for (let i = 1; i < points.length - 1; i++) {
+    const point = points[i];
+    if (!point) continue;
+    const dx = point.x - previous.x, dy = point.y - previous.y;
+    if (dx * dx + dy * dy < limit) continue;
+    kept.push(point);
+    previous = point;
+  }
+  kept.push(points[points.length - 1]);
+  // A ring that collapses onto one pixel rasterises pathologically slowly, so
+  // keep the original when too little survives.
+  return kept.length < 4 ? points : kept;
+}
+const thinTolerance = () => framePaths?.precision ? 0.5 / (framePaths.scale || 1) : 0;
+const fromPoints = points => thinPoints(points, thinTolerance()).map(pathPoint).join(' ');
 const renderObjectId = (feature) =>
   feature.extensions?.renderSourceObject ||
   (feature.extensions?.smartPart?.materialized
     ? feature.id
     : feature.extensions?.smartPart?.sourceObject || feature.extensions?.smartPart?.parent || feature.id);
 let framePaths = null;
+// Vertices that land in the same subpixel cell as the previously kept vertex
+// cannot be told apart on screen. Dropping them keeps the first and last
+// vertex of every ring, so ends and polygon closure stay exact. Only dense
+// scenes ask for it (framePaths.precision), where a path can carry tens of
+// thousands of points and the rasteriser pays for each one.
+function thinRing(ids, nodes, tolerance) {
+  if (!(tolerance > 0) || ids.length < 8) return ids;
+  const limit = tolerance * tolerance, kept = [ids[0]];
+  let previous = nodes[ids[0]];
+  for (let i = 1; i < ids.length - 1; i++) {
+    const point = nodes[ids[i]];
+    if (!point) continue;
+    if (previous) {
+      const dx = point.x - previous.x, dy = point.y - previous.y;
+      if (dx * dx + dy * dy < limit) continue;
+    }
+    kept.push(ids[i]);
+    previous = point;
+  }
+  kept.push(ids[ids.length - 1]);
+  return kept.length < 4 ? ids : kept;
+}
 function pathData(p, f) {
   const persistent = framePaths?.project === p && f.geometry === 'line' && !f.holes?.length
     ? framePaths.roadPaths : null;
   const paths = persistent || framePaths?.paths, key = persistent ? f.nodes : f;
   const cached = paths?.get(key);
   if (cached !== undefined) return cached;
+  const tolerance = framePaths?.precision ? 1 / (framePaths.scale || 1) : 0;
   const path = rings(f)
     .map(
-      (ids) =>
-        ids.map((id, i) => pathPoint(p.nodes[id], i)).join(' ') +
+      (ring) =>
+        thinRing(ring, p.nodes, tolerance).map((id, i) => pathPoint(p.nodes[id], i)).join(' ') +
         (f.geometry === 'polygon' ? ' Z' : ''),
     )
     .join(' ');

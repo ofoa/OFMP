@@ -7,9 +7,12 @@ export function updateReferenceImage(element, reference, url) {
   // bitmap (tens of megabytes of base64) and force Chromium to parse and decode
   // it again on every zoom step, so patch the existing nodes instead.
   if (reference.rasterDetail) return patchRasterDetail(element, reference, url);
-  if (element?.localName !== 'image' || element.getAttribute('href') !== url ||
+  if (element?.localName !== 'image' ||
       element.dataset.referenceId !== String(reference.id) || reference.projectionMesh ||
       reference.exportVectorMarkup || reference.crop || reference.clipPolygon?.length >= 3) return false;
+  // Swapping in a source that is not decoded yet blanks the image for a frame;
+  // decode it first and keep painting the current one until then.
+  if (element.getAttribute('href') !== url) queueReferenceSource(element, url);
   for (const [name, value] of Object.entries({
     x: reference.x, y: reference.y, width: reference.width, height: reference.height,
     opacity: reference.opacity, transform: referenceMatrix(reference),
@@ -17,6 +20,18 @@ export function updateReferenceImage(element, reference, url) {
     if (element.getAttribute(name) !== String(value)) element.setAttribute(name, value);
   }
   return true;
+}
+
+function queueReferenceSource(element, url) {
+  const swap = () => {
+    if (element.isConnected !== false && element.getAttribute('href') !== url)
+      element.setAttribute('href', url);
+  };
+  if (typeof Image !== 'function') { swap(); return; }
+  const probe = new Image();
+  probe.src = url;
+  if (typeof probe.decode !== 'function') { swap(); return; }
+  probe.decode().then(swap, swap);
 }
 
 // Geometry of one raster-detail reference, shared by the markup generator and
